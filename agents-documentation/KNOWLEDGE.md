@@ -70,6 +70,11 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
   assigning the array to the `[Int16]` property may throw. **Hypothesis**
 - The fallback `New-WinEvent` call (line 265) passes the payload
   positionally after `-Id`. **Hypothesis**: check parameter positions
+- **Unpinned module install:** `InstallModules` (around lines 219-245) runs
+  an unpinned `Update-Module`/`Install-Module` for OZOLogger when OZOLogger
+  is loaded in the session. OZO-Lab's build therefore runs this script in a
+  child `powershell.exe` without importing OZOLogger first. **Inferred**
+  (Linny, reading, 2026-12-05; moved here from OZO-Lab's KNOWLEDGE.md).
 
 ## Developed expertise
 
