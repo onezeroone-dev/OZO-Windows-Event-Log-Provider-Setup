@@ -328,3 +328,129 @@ copy of the script copied to `C:\Work\OZO-WELPS\<label>`:
   https://learn.microsoft.com/en-us/windows/win32/wes/eventmanifestschema-channelloggingtype-complextype
 - wevtutil (`um`, `sl /ms`, `/rt`):
   https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/wevtutil
+
+## Lab results: integration tests (Pshelly, 2026-12-12)
+
+All **Verified** on the AD lab client `WIN-E8DC4EMS8HS` (Windows 11, Windows
+PowerShell 5.1.26100.10248), elevated over PowerShell Direct as
+`CONTOSO\Administrator`, with the `development` working tree as of 5cb8967
+plus that day's uncommitted changes. Two runs of
+`Tests\Invoke-IntegrationTests.ps1`, in `C:\Work\OZO-WELPS\5cb8967-wt1` and
+`-wt2` on the client (logs and findings files there).
+
+- **Starting state:** the client was not clean. Provider 1.0.1 was registered
+  (from the lab build, 2026-12-08), with OZOLogger 1.1.0 and 1.2.1 and the
+  NuGet provider 2.8.5.208 installed for all users. For run 1, OZOLogger
+  1.2.1 and NuGet were moved aside; for run 2, only OZOLogger 1.2.1. All of
+  it was put back afterwards.
+- **Results:** run 1 passed 11 of 12 (I6 failed). Run 2 had I7b added and
+  passed 11 of 13 (I5 and I6 failed). Both failures are script bugs, listed
+  at the end.
+
+### Does the Event Log service keep ozo-messages.dll mapped?
+
+- **Yes, once an event's message has been formatted.** Overwriting the DLL
+  in place then fails ("being used by another process"), and so does
+  opening it for writing. A renamed copy can't be deleted ("access
+  denied"). That matches the image or image-resource rows of the table in
+  section 1.
+- **Writing events without reading them doesn't map it.** After an install
+  with writes but no reads, `-Remove` deleted the folder at once.
+- **The mapping outlasts `um` by a few seconds.** A `-Remove` that came
+  right after a formatted event could never delete the DLL: it warned, kept
+  the folder and exited 0.
+  - A reinstall about 6 seconds later deleted the renamed old DLL without a
+    warning.
+  - Three minutes later every leftover could be overwritten, without the
+    service being restarted.
+- **MF8's rename design works with the DLL really mapped (I7b).** The
+  update renamed the mapped DLL to `.old-<id>`, re-registered, and exited 0.
+  It logged "Unable to delete the previous file", and one `.old` stayed
+  behind.
+  - A second run that found everything current did **not** remove that
+    file. `Clear-OZOProviderLeftover` runs only on the install and update
+    path, so the warning's "a later run will delete it" holds only for a
+    later install, update or `-Remove`.
+
+### What `wevtutil um` leaves
+
+- **Removed:** both the `Publishers\{1A87849A-...}` key and the
+  `Channels\One Zero One/Operational` key.
+- **Never there:** a legacy `Services\EventLog\One Zero One` key.
+- **The `.evtx` stays**, and a reinstall picks up its history again: the log
+  held earlier runs' events after each reinstall. That confirms the
+  Hypothesis in section 2.
+- **Files:** the DLL and manifest stay only while the DLL is mapped. The
+  script then warns and keeps the folder.
+
+### Does `wevtutil sl` take `/e:true` and `/ms:` in one call?
+
+**Yes.** The call exited 0 and left the channel enabled at 20971520 bytes
+(I2). An administrator's 52428800 survived an update (I7).
+
+### A disabled channel drops events silently (section 3's Hypothesis)
+
+**Confirmed.** `New-WinEvent` to the disabled channel raised no error and
+stored nothing: every message from the I5 and I6 runs written before the
+re-enable is missing from both the One Zero One log and the PowerShell log.
+
+### `Save-Module -Force` on a client without NuGet (SF9)
+
+- **It fails non-interactively.** With PowerShellGet and PackageManagement
+  1.0.0.1, `Install-NuGetClientBinaries` (PSModule.psm1 line 7457) calls
+  `ShouldContinue` despite `-Force`. Under `-NonInteractive` that throws
+  "Read and Prompt functionality is not available".
+  - The script logged it as "Unable to download OZOLogger 1.2.1 from the
+    PowerShell Gallery ... when the Gallery can be reached", which is
+    misleading, then exited 0 without installing OZOLogger.
+  - **Inferred:** an interactive console would get a NuGet prompt instead.
+- **Installing NuGet first fixes it.** `Install-PackageProvider -Name NuGet
+  -MinimumVersion 2.8.5.201 -Force -Scope AllUsers` worked
+  non-interactively and installed 2.8.5.208 (Authenticode Valid, Microsoft
+  Corporation). After that, `Save-Module -Force` succeeded.
+- **With NuGet present (run 2), the script's real path worked end to end:**
+  save, signature and hash checks, staging, and installing OZOLogger 1.2.1
+  for all users. The code files matched the pinned hashes, and no hidden
+  `.save` or `.verify` folders were left.
+
+### The real 32-bit relaunch (I8, I8b)
+
+- **From 32-bit Windows PowerShell, three runs went through the relaunch,
+  each exiting 0:** on the already-current path, with `-Remove` (a real
+  `um`), and with a fresh install (a real `im`).
+- **Native paths:** the DLL (the x64 payload) went to `C:\Program Files`,
+  and no `Program Files (x86)\One Zero One` was created.
+- **Logging:** the relaunch message went to the One Zero One log while the
+  provider was registered, and to the PowerShell log (the fallback) while it
+  wasn't. "64-bit Windows PowerShell finished with exit code 0" was logged.
+
+### Script bugs found (not changed; for the human to choose)
+
+- **I6:** `Set-OZOProviderChannel` (script line 754) logs "was disabled;
+  enabling it" **before** `sl /e:true`, so the warning goes into the
+  disabled channel and is lost. Log it after `sl` succeeds instead.
+- **I5, run 2:** `-WhatIf` exits 1 whenever OZOLogger 1.2.1 is already
+  installed.
+  - `powershell.exe -File script.ps1 -WhatIf` sets `$WhatIfPreference` in
+    the global scope. Windows PowerShell 5.1's `Get-FileHash` is a
+    script-module function that sees it, so it skips its own
+    `ForEach-Object ProviderPath` and returns nothing.
+  - `.Hash` (line 1097) then fails under StrictMode and becomes "Unexpected
+    error".
+  - Reproduced on the workstation: 5.1 is affected, PowerShell 7 isn't. A
+    .NET `SHA256` hash works in both.
+  - In I5 the error itself was lost too, because the channel was disabled.
+
+### What the run changed in Tests\ (Pshelly)
+
+In `Tests\Integration\Provider.Integration.Tests.ps1`:
+
+- I2 records the channel's state.
+- I3 adds an in-place overwrite probe. Unlike a write open, it also catches
+  a data-file mapping.
+- I7's findings no longer claim "not mapped" from a successful delete.
+- New I7b: an update with the DLL mapped.
+- New I8b: a 32-bit `-Remove` and install through the relaunch.
+
+The unit suite still passes 180 of 180, and PSScriptAnalyzer reports
+nothing.

@@ -42,3 +42,5 @@ list, so keep it accurate and don't remove past contributors.
 - Pshelly: PowerShell expert; onboarding plan, code review, fixes and test suite
 - PaulBlart: security review
 - Linny: event log behaviour checks (DLL locking, removal, channel size, bitness)
+- Commela: comments and documentation (M3)
+- Lawra: licensing and compliance review (SECURITY.md, licence, credits, CRA note)

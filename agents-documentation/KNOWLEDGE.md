@@ -15,12 +15,12 @@ only what's specific to this script.
   `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-UnitTests.ps1`
   From Claude Code's tools, start 5.1 through Bash with
   `env -u PSModulePath powershell.exe ...` (see the pitfalls file, "Running
-  Windows PowerShell 5.1 alongside PowerShell 7"). 161 tests, about 75
+  Windows PowerShell 5.1 alongside PowerShell 7"). 180 tests, about 60
   seconds; all passed 2026-12-12 on 5.1.26100 with Pester 6.2.0. **Verified**
 - **Old-code check:** `.\Tests\Invoke-UnitTests.ps1 -ScriptPath <copy of
   another version>` runs only the whole-script and exit-code tests against
   that copy. Against v1.0.1 (`git show 11d48c8:ozo-windows-event-log-provider-setup.ps1`,
-  saved with CRLF), 55 of 65 fail, as they should; the 10 that pass are
+  saved with CRLF), 59 of 69 fail, as they should; the 10 that pass are
   behaviours v1.0.1 already had right (fresh install, idempotence, x86 DLL,
   exit 1 when the processor probe throws, and so on). **Verified** 2026-12-12
 - **Integration tests** (tagged `Integration`; register and remove the real
@@ -110,12 +110,32 @@ only what's specific to this script.
   `Save-Module -Repository PSGallery -RequiredVersion 1.2.1 -Force` into a
   hidden folder beside the version folders, checked with the verified-upgrade
   procedure's `Test-OZOModuleFile` against the Sectigo thumbprint
-  `19427FB7C35C0984D42122170FA173B9242D529D` and the manifest's version,
-  moved to a hidden staging folder, checked again, then renamed to `1.2.1`.
+  `19427FB7C35C0984D42122170FA173B9242D529D`, each code file's pinned SHA256
+  (`-RequiredFileHash`: signature **and** hash; a code file with no pin, or a
+  pinned file that is missing, fails) and the manifest's version, moved to a
+  hidden staging folder, checked again, then renamed to `1.2.1`. An installed
+  `1.2.1` gets the same check (PaulBlart N1, D11).
   `-Force` there only stops the NuGet-bootstrap and untrusted-repository
   prompts (SF9); `Save-Module` has no publisher check to bypass. A newer
-  version for all users is left alone. Never `Install-Module` or
-  `Update-Module`.
+  version for all users is left alone, unchecked (N8). Never `Install-Module`
+  or `Update-Module`. Each run first deletes hidden `.<version>.save-<id>` and
+  `.<version>.verify-<id>` folders a killed run left (exact, case-sensitive
+  name; folders only; links and junctions skipped) (N7).
+- **A new OZOLogger pin updates the version and the hashes together.** The
+  version is `ModuleVersion` and the hashes are `ModuleFileHash` (one entry
+  per code file: today `OZOLogger.psd1` and `OZOLogger.psm1`), side by side in
+  `Get-OZOProviderConfiguration`. Take the hashes from `Save-Module -Name
+  OZOLogger -RequiredVersion <new> -Repository PSGallery` into an empty
+  folder, and add an entry for any new code file. In the same change, update
+  the copies in `Tests\Support\OZOTestSupport.ps1` (`$script:OZOLoggerHash`),
+  the expected values in `Functions.Tests.ps1` ("pins the SHA256 ..."), and
+  replace the fixture files in `Tests\Fixtures\OZOLogger-1.2.1\` (rename the
+  folder too). `LICENSE` and `PSGetModuleInfo.xml` aren't pinned: they're data,
+  and PowerShellGet writes `PSGetModuleInfo.xml` afresh on every save.
+  1.2.1's hashes: `.psd1` `EB0C138DE76D648D25A1AACAEB1E4521E7EDC2D28D4BFBB5B7C3D5E5941CA057`,
+  `.psm1` `3EA724C7CE3CE770C74A2AF18B56BD3F85194AA46B7998A918A0CF1895A72B79`
+  (PaulBlart and Pshelly, each with `Save-Module` into an empty folder,
+  2026-12-12). **Verified**
 - **Exit codes:** 0 success (also: nothing to remove, Gallery unreachable,
   `-WhatIf`), 1 failure, or the 64-bit child's code after a relaunch. One
   `exit` at the end of the script, behind a `Try`/`Catch`.
@@ -144,6 +164,12 @@ only what's specific to this script.
   outside command has a mock and a child-process stub).
 - Both whole-script files take `-ScriptPath`, so the same tests run against
   v1.0.1 to show which bugs they catch.
+- `Tests\Fixtures\OZOLogger-1.2.1\`: the genuine OZOLogger 1.2.1
+  `.psd1` and `.psm1` from the Gallery, which every fake save and install
+  writes, so the real hash pin is exercised; a test may add a line to one
+  (`TamperedFile`) to make a validly signed file with the wrong bytes.
+  `.gitattributes` marks them `-text`, because a line-ending change would
+  break their hashes; a test checks them against the pins.
 - `Tests\Repro\M2-2026-12-12\`: Pshelly's M2 review harness and repros,
   kept as evidence; they target v1.0.1 and aren't part of the suite.
 

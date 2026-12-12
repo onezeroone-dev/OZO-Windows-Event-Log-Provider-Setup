@@ -60,6 +60,7 @@ Describe "The real script on the lab client VM" -Tag "Integration" {
         $Log = Get-WinEvent -ListLog $script:Channel
         $Log.IsEnabled | Should -BeTrue
         $Log.MaximumSizeInBytes | Should -BeGreaterOrEqual 20971520
+        Add-OZOFinding ("After the install (one wevtutil sl call with /e:true and /ms:): enabled " + $Log.IsEnabled + ", maximum size " + $Log.MaximumSizeInBytes + ".")
     }
     It "I3 writes an event and reads it back with its message formatted from the DLL" {
         $Text = "Integration " + [Guid]::NewGuid().ToString("N")
@@ -67,7 +68,10 @@ Describe "The real script on the lab client VM" -Tag "Integration" {
         Start-Sleep -Seconds 2
         $Found = @(Get-WinEvent -LogName $script:Channel -MaxEvents 20 | Where-Object { $_.Message -match $Text })
         $Found.Count | Should -Be 1
-        Add-OZOFinding ("After formatting an event, the installed DLL can be opened for writing: " + (Test-OZOWritable -Path $script:Dll) + " (False means the Event Log service maps it).")
+        Add-OZOFinding ("After formatting an event, the installed DLL can be opened for writing: " + (Test-OZOWritable -Path $script:Dll) + " (False means the Event Log service maps it as an image or image resource; True can still hide a data-file mapping).")
+        # Overwriting in place (a truncate) fails in every load mode while a section is mapped (Linny's table), so it is the reliable probe; it writes the same bytes back
+        $Bytes = [System.IO.File]::ReadAllBytes($script:Dll)
+        Try { [System.IO.File]::WriteAllBytes($script:Dll, $Bytes); Add-OZOFinding "After formatting an event, the installed DLL could be overwritten in place with its own bytes: nothing maps it." } Catch { Add-OZOFinding ("After formatting an event, overwriting the installed DLL in place failed, so a process maps it: " + $_.Exception.Message) }
     }
     It "I4 is idempotent: a second run exits 0 and doesn't rewrite the DLL" {
         $Before = (Get-Item -LiteralPath $script:Dll).LastWriteTimeUtc
@@ -93,7 +97,7 @@ Describe "The real script on the lab client VM" -Tag "Integration" {
         $Aside = $script:Dll + ".integration-" + [Guid]::NewGuid().ToString("N")
         [System.IO.File]::Move($script:Dll, $Aside)
         [System.IO.File]::WriteAllBytes($script:Dll, [System.Convert]::FromBase64String($script:Payload.dllx86Base64))
-        Try { Remove-Item -LiteralPath $Aside -Force -ErrorAction Stop; Add-OZOFinding "The renamed installed DLL could be deleted at once: the service did not map it." } Catch { Add-OZOFinding "The renamed installed DLL could not be deleted: the service maps it." }
+        Try { Remove-Item -LiteralPath $Aside -Force -ErrorAction Stop; Add-OZOFinding "The renamed installed DLL could be deleted at once: no image or image-resource mapping held it (a data-file mapping wouldn't block a delete)." } Catch { Add-OZOFinding ("The renamed installed DLL could not be deleted, so a process maps it as an image or image resource: " + $_.Exception.Message) }
         Invoke-OZOReal
         $script:Code | Should -Be 0
         [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:Dll)) | Should -BeExactly $script:Payload.dllx64Base64
@@ -101,12 +105,55 @@ Describe "The real script on the lab client VM" -Tag "Integration" {
         $Left = @(Get-ChildItem -LiteralPath $script:Folder -Force | Where-Object { $_.Name -like "ozo-messages.*.old-*" })
         Add-OZOFinding ("After the update, .old files left behind (the service mapped the old DLL): " + $Left.Count)
     }
+    It "I7b updates while the service maps the installed DLL: renames it aside, re-registers, and deletes or warns about the .old copy (MF8)" {
+        # Format an event so the service maps the DLL now in place, and check that it does
+        $Text = "Integration " + [Guid]::NewGuid().ToString("N")
+        New-WinEvent -ProviderName "One Zero One" -Id 1000 -Payload @("integration", $Text)
+        Start-Sleep -Seconds 2
+        @(Get-WinEvent -LogName $script:Channel -MaxEvents 20 | Where-Object { $_.Message -match $Text }).Count | Should -Be 1
+        $Mapped = $false
+        Try { [System.IO.File]::WriteAllBytes($script:Dll, [System.IO.File]::ReadAllBytes($script:Dll)) } Catch { $Mapped = $true }
+        # Make only the manifest differ (it isn't mapped); the script swaps both files, so the mapped DLL is renamed to .old
+        [System.IO.File]::WriteAllBytes($script:Manifest, [System.Convert]::FromBase64String($script:Payload.manifestBase64) + [System.Text.Encoding]::ASCII.GetBytes("<!-- integration -->`r`n"))
+        $Start = Get-Date
+        Invoke-OZOReal
+        $script:Code | Should -Be 0
+        [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:Dll)) | Should -BeExactly $script:Payload.dllx64Base64
+        [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:Manifest)) | Should -BeExactly $script:Payload.manifestBase64
+        (Get-WinEvent -ListProvider "One Zero One" -ErrorAction Stop).Name | Should -Be "One Zero One"
+        $Left = @(Get-ChildItem -LiteralPath $script:Folder -Force | Where-Object { $_.Name -like "ozo-messages.*.old-*" })
+        $Warned = @(Get-WinEvent -LogName $script:Channel -MaxEvents 30 | Where-Object { $_.TimeCreated -ge $Start -and $_.Id -eq 1001 -and $_.Message -match "Unable to delete the previous file" })
+        Add-OZOFinding ("Update with the DLL mapped beforehand (" + $Mapped + "): .old files left " + $Left.Count + " (" + (($Left | ForEach-Object { $_.Name }) -join ", ") + "); delete warnings " + $Warned.Count + ".")
+        # A second run clears what the first left
+        Invoke-OZOReal
+        $script:Code | Should -Be 0
+        $Still = @(Get-ChildItem -LiteralPath $script:Folder -Force | Where-Object { $_.Name -like "ozo-messages.*.old-*" })
+        Add-OZOFinding ("After a second run, .old files left " + $Still.Count + ".")
+    }
     It "I8 from 32-bit Windows PowerShell, relaunches in 64-bit and keeps the files in the native Program Files" {
         If (-not (Test-Path -LiteralPath $script:PowerShell32 -PathType Leaf)) { Set-ItResult -Skipped -Because "no 32-bit Windows PowerShell on this machine" }
         Invoke-OZOReal -PowerShell $script:PowerShell32
         $script:Code | Should -Be 0
         Test-Path -LiteralPath (Join-Path -Path ${env:ProgramFiles(x86)} -ChildPath "One Zero One") | Should -BeFalse
         @(Get-WinEvent -LogName $script:Channel -MaxEvents 30 | Where-Object { $_.Message -match "relaunching in 64-bit Windows PowerShell" }).Count | Should -BeGreaterThan 0
+    }
+    It "I8b from 32-bit Windows PowerShell, -Remove and a fresh install both go through the relaunch and register for real in the native paths" {
+        If (-not (Test-Path -LiteralPath $script:PowerShell32 -PathType Leaf)) { Set-ItResult -Skipped -Because "no 32-bit Windows PowerShell on this machine" }
+        $Start = Get-Date
+        Invoke-OZOReal -Argument @("-Remove") -PowerShell $script:PowerShell32
+        $script:Code | Should -Be 0
+        { Get-WinEvent -ListProvider "One Zero One" -ErrorAction Stop } | Should -Throw
+        Invoke-OZOReal -PowerShell $script:PowerShell32
+        $script:Code | Should -Be 0
+        (Get-WinEvent -ListProvider "One Zero One" -ErrorAction Stop).Name | Should -Be "One Zero One"
+        [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:Dll)) | Should -BeExactly $script:Payload.dllx64Base64
+        Test-Path -LiteralPath (Join-Path -Path ${env:ProgramFiles(x86)} -ChildPath "One Zero One") | Should -BeFalse
+        (Get-WinEvent -ListLog $script:Channel).IsEnabled | Should -BeTrue
+        # Before the install the provider was gone, so the relaunch message went to the PowerShell log (Write-OZOProvider's fallback), or to the One Zero One log if its old events came back
+        $Fallback = @(Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-PowerShell/Operational"; Id = 4100; StartTime = $Start } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "relaunching in 64-bit Windows PowerShell" })
+        $Own = @(Get-WinEvent -LogName $script:Channel -MaxEvents 50 | Where-Object { $_.TimeCreated -ge $Start -and $_.Message -match "relaunching in 64-bit Windows PowerShell" })
+        ($Fallback.Count + $Own.Count) | Should -BeGreaterOrEqual 1
+        Add-OZOFinding ("32-bit -Remove then install through the relaunch: relaunch messages in the One Zero One log " + $Own.Count + ", in the PowerShell log " + $Fallback.Count + "; the One Zero One log holds " + @(Get-WinEvent -LogName $script:Channel -ErrorAction SilentlyContinue).Count + " events after the reinstall.")
     }
     It "I9 installed OZOLogger 1.2.1 for all users, or warned that the Gallery couldn't be reached" {
         $Installed = Test-Path -LiteralPath (Join-Path -Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)) -ChildPath "WindowsPowerShell\Modules\OZOLogger\1.2.1\OZOLogger.psd1")

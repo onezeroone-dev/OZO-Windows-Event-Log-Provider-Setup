@@ -2,61 +2,67 @@
 
 Last handoff: 2026-12-12
 
-The onboarding plan is Selected (D5) and M2 is done:
-[Pshelly's code review](reviews/m2-code-review-2026-12-12.md),
-[PaulBlart's security review](reviews/security-review-2026-12-12.md) and
-[Linny's checks](reviews/linny-lab-checks-2026-12-12.md) (lab VMs were off,
-so two questions wait for the integration tests). The human's choices are
-D2 to D9. Pshelly rewrote the script into plain functions and fixed
-everything in scope (MF1-MF8, SF1-SF9, PaulBlart M1 and L1-L3, D7 32-bit
-relaunch, channel re-enable and 20 MB log, D8 manifest as base64 of
-`ozo-messages.man`). **Unit suite: 161 passed, 0 failed on Windows
-PowerShell 5.1** (run by the consultant 2026-12-12; the whole-script tests
-fail 55 of 65 against 1.0.1). PSScriptAnalyzer: 0 findings. Contesta hasn't
-audited yet. The integration tests are written but not run. The version is
-still 1.0.1 with an "Unreleased" CHANGELOG entry; the human leans to 1.1.0
-(D9).
+Release 1.1.0 (D10) is close. Reviews are done: Pshelly's code review,
+PaulBlart's two security reads (no critical or high), Commela's docs pass and
+Lawra's licence pass (SECURITY.md, GPL-2.0-only header), all in
+[reviews/](reviews/) and decisions D2 to D12. **Unit suite: 180 passed, 0
+failed on Windows PowerShell 5.1** (consultant's run 2026-12-12; 59 of 69
+whole-script tests fail against 1.0.1); PSScriptAnalyzer 0 findings.
+**The integration run on the AD lab client (2026-12-12, Pshelly) found two
+real script bugs** and answered every open lab question; results are at the
+end of [reviews/linny-lab-checks-2026-12-12.md](reviews/linny-lab-checks-2026-12-12.md).
+Contesta hasn't audited yet. The AD lab VMs are Off again.
 
 ## Blocker
 
-None.
+The human's choices on the lab findings (next step 1).
 
 ## Next steps
 
-1. **PaulBlart and Commela, in parallel** (each on their own files):
-   - PaulBlart reads the new code: the OZOLogger save-verify-copy path,
-     `Save-Module -Force` bootstrapping NuGet unchecked, the relaunch with
-     `-ExecutionPolicy Bypass` (D9), and anything new. Output: append to
-     `reviews/security-review-2026-12-12.md` or a dated second file.
-   - Commela: plan section (c) plus README prose, GUIDE.md log-access note
-     (PaulBlart L4), `-Remove` leaves the `.evtx` history, log size and
-     retention (D7), MANIFEST.md `/Brepro` and the D8 regeneration command
-     (in KNOWLEDGE.md, "Environment and commands"), house-style help on the
-     new functions, CHANGELOG wording, the per-user OZOLogger shadowing
-     note, and README credits from the Contributors list in README.md here.
-     Her comment edits touch the script, so rerun the unit suite after.
-2. **Lawra:** `SECURITY.md` (PaulBlart L5), licence and copyright line,
-   credits, and the EU Cyber Resilience Act note.
-3. **Integration tests on the AD lab client VM** (Pshelly or Linny):
-   `.\Tests\Invoke-IntegrationTests.ps1 -LabComputerName <client VM>`,
-   elevated. Before starting the lab, read `~/Git/Orchestrator/.claims/` and
-   coordinate with any live session using it (`claude/labs/README.md`).
-   I3, I7 and I10 answer Linny's open questions (does the Event Log service
-   keep the DLL mapped; what `um` leaves); I2, I6 and I7 test whether
-   `wevtutil sl` takes `/e:true` and `/ms:` together (Hypothesis).
-4. **Contesta's audit and official run**, once nobody is editing the files.
-5. **`merge-release`** with the version decided (1.1.0 unless the
-   releases knowledge gives strong evidence for 2.0.0), then the human
-   publishes with OZO-Publish-PowerShell 2.0.0 and the consultant verifies
+1. **Ask the human** about the lab findings (consultant's recommendation in
+   brackets), then record a D13:
+   - **Bug 1, I6:** `Set-OZOProviderChannel` logs "was disabled; enabling
+     it" *before* `wevtutil sl /e:true`, so the warning goes into the
+     disabled channel and vanishes. [Fix: log after `sl` succeeds.]
+   - **Bug 2, I5:** `-WhatIf` exits 1 whenever OZOLogger 1.2.1 is already
+     installed: under `-File -WhatIf`, 5.1's `Get-FileHash` returns nothing
+     and StrictMode fails. [Fix: hash with
+     `[System.Security.Cryptography.SHA256]` in `Test-OZOModuleFile`; add a
+     unit `-File -WhatIf` test with the OZOLogger fixture installed.]
+   - **SF9, NuGet bootstrap:** on a client without the NuGet provider,
+     `Save-Module -Force` throws under `-NonInteractive`, the script logs a
+     misleading "Gallery can't be reached" warning and exits 0 without
+     OZOLogger. `Install-PackageProvider -Name NuGet -MinimumVersion
+     2.8.5.201 -Force -Scope AllUsers` works non-interactively. [Ask: should
+     the script install the NuGet provider itself (machine-wide change,
+     Microsoft-signed; PaulBlart to confirm), or keep warning with correct
+     wording? Consultant leans to installing it, since D3 says the script
+     installs OZOLogger.]
+   - **`.old` leftovers:** the "already current" path doesn't clear `.old-<id>`
+     files a mapped DLL left behind. [Clear them on every run, and fix the
+     warning wording at the `.old` message.]
+   - **`-Remove` right after `um`:** the DLL stays mapped a few seconds.
+     [Keep the warning; optionally one short retry. Linny's view welcome.]
+2. **Pshelly** fixes what the human picks, test first; then rerun the unit
+   suite (`env -u PSModulePath powershell.exe -NoProfile -ExecutionPolicy
+   Bypass -File Tests/Invoke-UnitTests.ps1` from Git Bash) and
+   PSScriptAnalyzer (command in KNOWLEDGE.md). Commela adjusts wording.
+   Rerun the affected integration tests (I5, I6, I9) on the lab client after
+   coordinating with live sessions (`claude/labs/README.md`; the client isn't
+   clean, see `claude/labs/ozo-ad-lab.md`).
+3. **Contesta's audit and official run**, once nobody is editing. She
+   checks the N1 tests (E11, M8) use a valid signature with the right
+   thumbprint on wrong bytes. Credit her in README.md afterwards.
+4. **`merge-release`** as 1.1.0, then the human publishes with
+   OZO-Publish-PowerShell 2.0.0 and the consultant verifies
    (`claude/knowledge/powershell-gallery-publishing.md`).
 
 ## Done but unverified
 
-- The 32-bit relaunch's exit 3010 is tested with mocks only (0 and 1 with
-  real SysWOW64 runs).
-- `Save-Module -Force` on a clean 5.1 machine (SF9): integration test I9 only.
-- Everything that registers or removes the real provider: integration tests.
+- The 32-bit relaunch's exit 3010 is tested with mocks only.
+- PaulBlart's question whether Event Viewer's User field reliably records
+  the writing account (GUIDE.md could then say so). Not blocking.
 
 ## Open questions
 
-- Version: 1.1.0 or 2.0.0 (D9; decided before `merge-release`).
+- Next step 1's five items.

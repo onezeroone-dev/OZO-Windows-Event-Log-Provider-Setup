@@ -27,6 +27,7 @@ BeforeAll {
             ModuleName          = "OZOLogger"
             ModuleVersion       = "1.2.1"
             ModuleThumbprint    = @("19427FB7C35C0984D42122170FA173B9242D529D")
+            ModuleFileHash      = $script:OZOLoggerHash.Clone()
             ModuleRoot          = (Join-Path -Path $Root -ChildPath "WindowsPowerShell\Modules")
         }
     }
@@ -150,6 +151,18 @@ Describe "Get-OZOProviderConfiguration (D2, L2)" {
         $Configuration.LogMinimumSizeBytes | Should -Be 20971520
         $Configuration.ProviderName | Should -BeExactly "One Zero One"
         @($Configuration.ChannelNames) | Should -Be @("Operational")
+    }
+    It "pins the SHA256 of each OZOLogger 1.2.1 code file, exactly the published Gallery files (N1)" {
+        Mock Get-CimInstance { [PSCustomObject]@{ Architecture = [UInt16]9 } }
+        $Configuration = Get-OZOProviderConfiguration -Dllx86Base64 $script:Payload.dllx86Base64 -Dllx64Base64 $script:Payload.dllx64Base64 -ManifestBase64 $script:Payload.manifestBase64
+        @($Configuration.ModuleFileHash.Keys | Sort-Object) | Should -Be @("OZOLogger.psd1", "OZOLogger.psm1")
+        $Configuration.ModuleFileHash["OZOLogger.psd1"] | Should -BeExactly "EB0C138DE76D648D25A1AACAEB1E4521E7EDC2D28D4BFBB5B7C3D5E5941CA057"
+        $Configuration.ModuleFileHash["OZOLogger.psm1"] | Should -BeExactly "3EA724C7CE3CE770C74A2AF18B56BD3F85194AA46B7998A918A0CF1895A72B79"
+    }
+    It "has test fixtures whose bytes match the pinned hashes, so Git hasn't changed them (N1)" {
+        ForEach ($Name in @("OZOLogger.psd1", "OZOLogger.psm1")) {
+            (Get-FileHash -LiteralPath (Join-Path -Path $script:OZOLoggerFixture -ChildPath $Name) -Algorithm SHA256).Hash | Should -BeExactly $script:OZOLoggerHash[$Name]
+        }
     }
 }
 
@@ -318,6 +331,51 @@ Describe "Test-OZOModuleFile (M1)" {
         $null = New-Item -ItemType Directory -Path $Empty
         @(Test-OZOModuleFile -Path $Empty -AllowedThumbprint "19427FB7C35C0984D42122170FA173B9242D529D")[0].Result | Should -Be "Fail"
     }
+    Context "with RequiredFileHash (N1)" {
+        BeforeEach {
+            $script:Hashes = @{
+                "OZOLogger.psd1" = (Get-FileHash -LiteralPath (Join-Path -Path $script:Folder -ChildPath "OZOLogger.psd1") -Algorithm SHA256).Hash
+                "OZOLogger.psm1" = (Get-FileHash -LiteralPath (Join-Path -Path $script:Folder -ChildPath "OZOLogger.psm1") -Algorithm SHA256).Hash
+            }
+        }
+        It "passes validly signed files whose hashes match" {
+            $Results = @(Test-OZOModuleFile -Path $script:Folder -AllowedThumbprint "19427FB7C35C0984D42122170FA173B9242D529D" -RequiredFileHash $script:Hashes)
+            $Results.Count | Should -Be 2
+            @($Results | Where-Object { $_.Result -ne "Pass" }).Count | Should -Be 0
+            @($Results | Where-Object { $_.Detail -like "*; SHA256 matches the pinned hash" }).Count | Should -Be 2
+        }
+        It "fails a file validly signed by the allowed certificate, with a timestamp, whose bytes differ from the pinned hash" {
+            [System.IO.File]::AppendAllText((Join-Path -Path $script:Folder -ChildPath "OZOLogger.psm1"), "# other bytes")
+            $Results = @(Test-OZOModuleFile -Path $script:Folder -AllowedThumbprint "19427FB7C35C0984D42122170FA173B9242D529D" -RequiredFileHash $script:Hashes)
+            $Failed = @($Results | Where-Object { $_.Result -eq "Fail" })
+            $Failed.Count | Should -Be 1
+            $Failed[0].Path | Should -BeLike "*\OZOLogger.psm1"
+            $Failed[0].Detail | Should -Match "^Signed by 19427FB7C35C0984D42122170FA173B9242D529D; SHA256 [0-9A-F]{64} differs from the pinned hash$"
+        }
+        It "fails a validly signed code file that has no pinned hash" {
+            [System.IO.File]::WriteAllText((Join-Path -Path $script:Folder -ChildPath "Helper.ps1"), "#")
+            $Failed = @(Test-OZOModuleFile -Path $script:Folder -AllowedThumbprint "19427FB7C35C0984D42122170FA173B9242D529D" -RequiredFileHash $script:Hashes | Where-Object { $_.Result -eq "Fail" })
+            $Failed.Count | Should -Be 1
+            $Failed[0].Detail | Should -Match "no pinned hash"
+        }
+        It "fails a pinned file in a subfolder: hashes are pinned by path within the folder" {
+            $Sub = Join-Path -Path $script:Folder -ChildPath "sub"
+            $null = New-Item -ItemType Directory -Path $Sub
+            Copy-Item -LiteralPath (Join-Path -Path $script:Folder -ChildPath "OZOLogger.psm1") -Destination $Sub
+            @(Test-OZOModuleFile -Path $script:Folder -AllowedThumbprint "19427FB7C35C0984D42122170FA173B9242D529D" -RequiredFileHash $script:Hashes | Where-Object { $_.Result -eq "Fail" }).Count | Should -Be 1
+        }
+        It "fails when a pinned file is missing" {
+            Remove-Item -LiteralPath (Join-Path -Path $script:Folder -ChildPath "OZOLogger.psm1")
+            $Failed = @(Test-OZOModuleFile -Path $script:Folder -AllowedThumbprint "19427FB7C35C0984D42122170FA173B9242D529D" -RequiredFileHash $script:Hashes | Where-Object { $_.Result -eq "Fail" })
+            $Failed.Count | Should -Be 1
+            $Failed[0].Path | Should -BeLike "*\OZOLogger.psm1"
+            $Failed[0].Detail | Should -Be "Pinned file missing"
+        }
+        It "still fails a file whose hash matches but whose signature is from another certificate" {
+            $script:Signature.Thumbprint = "0000000000000000000000000000000000000000"
+            @(Test-OZOModuleFile -Path $script:Folder -AllowedThumbprint "19427FB7C35C0984D42122170FA173B9242D529D" -RequiredFileHash $script:Hashes | Where-Object { $_.Result -eq "Fail" }).Count | Should -Be 2
+        }
+    }
 }
 
 Describe "Install-OZOLoggerModule (M1, L1, MF5, SF9)" {
@@ -356,8 +414,39 @@ Describe "Install-OZOLoggerModule (M1, L1, MF5, SF9)" {
     }
     It "refuses a download whose signed manifest declares another version" {
         $global:OZOFake.SavedManifestVersion = "1.3.0"
+        # Pin this manifest's own hash, so the run gets past the hash check and reaches the version check
+        $script:Configuration.ModuleFileHash["OZOLogger.psd1"] = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.UTF8Encoding]::new($false).GetBytes((Get-OZOFakeManifestText -Version "1.3.0")))).Replace("-", "")
+        Mock Write-OZOProvider { $global:OZOFake.Calls.Add("LOG " + $Message) }
         Install-OZOLoggerModule -Configuration $script:Configuration | Should -Be "VerificationFailed"
         Test-Path -LiteralPath $script:Target | Should -BeFalse
+        $global:OZOFake.Calls -join "`n" | Should -Match "declares version 1\.3\.0"
+    }
+    It "refuses a download whose module file is validly signed by the Sectigo certificate but isn't the published file, and leaves no hidden folders (N1)" {
+        $global:OZOFake.TamperedFile = @("OZOLogger.psm1")
+        (New-OZOFakeSignature -Path "OZOLogger.psm1").SignerCertificate.Thumbprint | Should -Be $script:OZOSectigoThumbprint -Because "only the bytes differ, not the signature"
+        Install-OZOLoggerModule -Configuration $script:Configuration | Should -Be "VerificationFailed"
+        Test-Path -LiteralPath $script:Target | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $global:OZOFake.ModuleFolder -Force).Count | Should -Be 0
+    }
+    It "refuses a copy whose bytes change between the two checks (N1)" {
+        Mock Move-OZOItem {
+            [System.IO.Directory]::Move($LiteralPath, $Destination)
+            If ($Destination -like "*.verify-*") { [System.IO.File]::AppendAllText((Join-Path -Path $Destination -ChildPath "OZOLogger.psm1"), "# swapped after the first check") }
+        }
+        Install-OZOLoggerModule -Configuration $script:Configuration | Should -Be "VerificationFailed"
+        Test-Path -LiteralPath $script:Target | Should -BeFalse
+        Should -Invoke Move-OZOItem -Times 1 -Exactly -Because "the first check passed and only the second failed"
+    }
+    It "keeps an installed 1.2.1 whose files are the published ones, and downloads nothing (N1)" {
+        Set-OZOLoggerFile -Folder $script:Target
+        Install-OZOLoggerModule -Configuration $script:Configuration | Should -Be "Current"
+        $global:OZOFake.Saves.Count | Should -Be 0
+    }
+    It "reports an installed 1.2.1 that is validly signed but isn't the published file, and downloads nothing (N1)" {
+        $global:OZOFake.TamperedFile = @("OZOLogger.psd1")
+        Set-OZOLoggerFile -Folder $script:Target
+        Install-OZOLoggerModule -Configuration $script:Configuration | Should -Be "VerificationFailed"
+        $global:OZOFake.Saves.Count | Should -Be 0
     }
     It "refuses a copy that changes between the two checks, and leaves no hidden folders" {
         Mock Get-AuthenticodeSignature { $Signature = New-OZOFakeSignature -Path ([String]$LiteralPath); If ([String]$LiteralPath -like "*.verify-*") { $Signature.SignerCertificate = [PSCustomObject]@{ Thumbprint = "BAD" } }; $Signature }
@@ -384,6 +473,35 @@ Describe "Install-OZOLoggerModule (M1, L1, MF5, SF9)" {
         Install-OZOLoggerModule -Configuration $script:Configuration -WhatIf | Should -Be "Skipped"
         $global:OZOFake.Saves.Count | Should -Be 0
         Test-Path -LiteralPath $global:OZOFake.ModuleFolder | Should -BeFalse
+    }
+    Context "leftovers from a killed run (N7)" {
+        BeforeEach {
+            $Id = [Guid]::NewGuid().ToString("N")
+            # Folders that match .<version>.save-<id> or .<version>.verify-<id>, from this pin and an older one
+            $script:Stale = @((".1.2.1.save-" + $Id), (".1.2.1.verify-" + $Id), (".1.2.0.save-" + $Id)) | ForEach-Object { Join-Path -Path $global:OZOFake.ModuleFolder -ChildPath $_ }
+            ForEach ($Folder in $script:Stale) { Set-OZOLoggerFile -Folder (Join-Path -Path $Folder -ChildPath "OZOLogger\1.2.1") }
+            # Names that don't match exactly, and a file with a matching name, all left alone; the uppercase id is a new one, since NTFS names ignore case
+            $script:Kept = @((".1.2.1.save-notanid"), (".1.2.1.save-" + [Guid]::NewGuid().ToString("N").ToUpperInvariant()), ("1.2.1.save-" + $Id), (".1.2.1.old-" + $Id), ("1.1.0")) | ForEach-Object { Join-Path -Path $global:OZOFake.ModuleFolder -ChildPath $_ }
+            ForEach ($Folder in $script:Kept) { $null = New-Item -ItemType Directory -Path $Folder -Force }
+            $script:KeptFile = Join-Path -Path $global:OZOFake.ModuleFolder -ChildPath (".1.2.1.verify-" + [Guid]::NewGuid().ToString("N"))
+            [System.IO.File]::WriteAllText($script:KeptFile, "not a folder")
+            $global:OZOFake.Modules.Add([PSCustomObject]@{ Name = "OZOLogger"; Version = [Version]"1.3.0"; ModuleBase = (Join-Path -Path $global:OZOFake.ModuleFolder -ChildPath "1.3.0"); Imported = $false })
+        }
+        It "deletes exactly the stale .save- and .verify- folders, even when a newer version means nothing is installed" {
+            Install-OZOLoggerModule -Configuration $script:Configuration | Should -Be "Current"
+            ForEach ($Folder in $script:Stale) { Test-Path -LiteralPath $Folder | Should -BeFalse }
+            ForEach ($Folder in $script:Kept) { Test-Path -LiteralPath $Folder -PathType Container | Should -BeTrue }
+            Test-Path -LiteralPath $script:KeptFile -PathType Leaf | Should -BeTrue
+        }
+        It "under -WhatIf deletes nothing" {
+            Install-OZOLoggerModule -Configuration $script:Configuration -WhatIf | Should -Be "Current"
+            ForEach ($Folder in $script:Stale) { Test-Path -LiteralPath $Folder | Should -BeTrue }
+        }
+        It "carries on when a stale folder can't be deleted" {
+            $global:OZOFake.FailOn["Remove"] = "*.save-*"
+            Install-OZOLoggerModule -Configuration $script:Configuration | Should -Be "Current"
+            Test-Path -LiteralPath $script:Stale[1] | Should -BeFalse
+        }
     }
 }
 

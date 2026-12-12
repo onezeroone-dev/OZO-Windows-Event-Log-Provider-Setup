@@ -161,3 +161,43 @@ From `reviews/linny-lab-checks-2026-12-12.md`.
 - **Version (leaning, final at merge-release):** 1.1.0, unless there's
   strong evidence for 2.0.0. The consultant checks against
   `claude/knowledge/releases-and-publishing.md` before `merge-release`.
+
+## D10: Version 1.1.0 (2026-12-12, the human)
+
+- **Decision:** the next release is **1.1.0**.
+- **Alternatives:** 2.0.0, to mark that PowerShell 7 is now refused
+  (`#Requires -PSEdition Desktop`, D6).
+- **Why:** nothing documented breaks. Failures exiting 1, `-Remove`
+  working, update detection and the larger log are fixes or approved
+  additions (`claude/knowledge/releases-and-publishing.md`: minor bump for
+  backwards-compatible changes). PowerShell 7 was never supported; the
+  CHANGELOG says plainly that it's now refused.
+- **Revisit if:** an operator reports relying on PowerShell 7.
+
+## D11: PaulBlart's second read (2026-12-12, the human)
+
+From `reviews/security-review-2-2026-12-12.md`.
+
+- **N1 (Low): pin the OZOLogger files' SHA256 hashes** as well as checking
+  their signatures, in both checks and on the already-installed path. A
+  correctly signed file with the wrong bytes fails, exit 1. A new OZOLogger
+  pin updates the version and the hashes together.
+- **N2: the NuGet provider bootstrap** on a clean 5.1 machine is accepted
+  as a residual risk (not new exposure; any first `Install-Module` does the
+  same).
+- **Also done in the same pass (consultant's call, no behaviour change):**
+  N7 cleanup of leftover `.save-`/`.verify-` folders, and the N8 wording
+  ("1.2.1 or newer is trusted without a check") in the docs.
+- **Revisit if:** PackageManagement's signer check on the NuGet download is
+  shown to be weak.
+
+## D12: Keep the screenshot (2026-12-12, the human)
+
+- **Decision:** keep `ozo-windows-event-log-provider.png` as it is, although
+  it shows the human's username and a computer name.
+- **Alternatives:** crop it; retake it on an AD lab VM with the names blurred.
+- **Why:** Lawra rated it hygiene, not a risk: it's the human's own data, the
+  username is implied by the public author email, and the image has been
+  public since 2024-12-13, so cropping wouldn't remove it from history.
+- **Revisit if:** the screenshot is retaken anyway (for example to show
+  1.1.0's output); then blur the User and Computer rows.

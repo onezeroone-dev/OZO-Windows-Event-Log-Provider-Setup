@@ -10,6 +10,12 @@ $script:OZOScriptName = "ozo-windows-event-log-provider-setup.ps1"
 $script:OZOScriptPath = Join-Path -Path $script:OZORepoRoot -ChildPath $script:OZOScriptName
 # The Sectigo code-signing certificate that signs OZOLogger 1.2.1 (OZO-Publish-PowerShell KNOWLEDGE.md, "Code-signing identities")
 $script:OZOSectigoThumbprint = "19427FB7C35C0984D42122170FA173B9242D529D"
+# The genuine OZOLogger 1.2.1 code files from the PowerShell Gallery, which the fakes install; their bytes must match the script's pinned SHA256 hashes (N1), so .gitattributes marks them -text
+$script:OZOLoggerFixture = Join-Path -Path $script:OZORepoRoot -ChildPath "Tests\Fixtures\OZOLogger-1.2.1"
+$script:OZOLoggerHash = @{
+    "OZOLogger.psd1" = "EB0C138DE76D648D25A1AACAEB1E4521E7EDC2D28D4BFBB5B7C3D5E5941CA057"
+    "OZOLogger.psm1" = "3EA724C7CE3CE770C74A2AF18B56BD3F85194AA46B7998A918A0CF1895A72B79"
+}
 
 Function Get-OZOScriptAst {
     # Parses a script file and returns its AST; throws on parse errors
@@ -130,6 +136,8 @@ Function New-OZOFakeMachine {
         SavedManifestVersion = "1.2.1"
         SaveExtraFile        = @()
         SaveExtraModule      = $false
+        LoggerFixture        = $script:OZOLoggerFixture
+        TamperedFile         = @()
         BadSignature         = @()
         Saves                = [System.Collections.Generic.List[Object]]::new()
         ModuleCommands       = [System.Collections.Generic.List[String]]::new()
@@ -200,13 +208,32 @@ Function Set-OZOInstalledFile {
     }
 }
 
+Function Get-OZOFakeManifestText {
+    # The manifest a fake writes when a test asks for a version other than 1.2.1; its bytes (UTF-8, no BOM) can't match the pinned hash
+    Param ([String] $Version)
+    return ("@{ ModuleVersion = '" + $Version + "'; RootModule = 'OZOLogger.psm1' }")
+}
+
+Function Set-OZOLoggerFile {
+    # Writes the genuine OZOLogger 1.2.1 code files into a folder; files named in TamperedFile get one extra line, so they keep their (faked) valid signature but lose their pinned hash
+    Param ([String] $Folder, [String] $ManifestVersion = "1.2.1")
+    $null = New-Item -ItemType Directory -Path $Folder -Force
+    ForEach ($FileName in @("OZOLogger.psd1", "OZOLogger.psm1")) {
+        $Destination = Join-Path -Path $Folder -ChildPath $FileName
+        If ($FileName -eq "OZOLogger.psd1" -and $ManifestVersion -ne "1.2.1") {
+            [System.IO.File]::WriteAllText($Destination, (Get-OZOFakeManifestText -Version $ManifestVersion))
+        } Else {
+            [System.IO.File]::WriteAllBytes($Destination, [System.IO.File]::ReadAllBytes((Join-Path -Path $global:OZOFake.LoggerFixture -ChildPath $FileName)))
+        }
+        If ($global:OZOFake.TamperedFile -contains $FileName) { [System.IO.File]::AppendAllText($Destination, "`r`n# not the published bytes`r`n") }
+    }
+}
+
 Function New-OZOFakeSavedModule {
-    # What the fake Save-Module writes: OZOLogger\<version> with a manifest and a module file, plus any extras the test asked for
+    # What the fake Save-Module writes: OZOLogger\<version> with the genuine manifest and module file, plus any extras the test asked for
     Param ([String] $Path, [String] $Name, [String] $Version)
     $Folder = Join-Path -Path (Join-Path -Path $Path -ChildPath $Name) -ChildPath $Version
-    $null = New-Item -ItemType Directory -Path $Folder -Force
-    [System.IO.File]::WriteAllText((Join-Path -Path $Folder -ChildPath ($Name + ".psd1")), ("@{ ModuleVersion = '" + $global:OZOFake.SavedManifestVersion + "'; RootModule = '" + $Name + ".psm1' }"))
-    [System.IO.File]::WriteAllText((Join-Path -Path $Folder -ChildPath ($Name + ".psm1")), "# fake module")
+    Set-OZOLoggerFile -Folder $Folder -ManifestVersion $global:OZOFake.SavedManifestVersion
     ForEach ($Extra in $global:OZOFake.SaveExtraFile) { [System.IO.File]::WriteAllText((Join-Path -Path $Folder -ChildPath $Extra), "# extra") }
     If ($global:OZOFake.SaveExtraModule) { $null = New-Item -ItemType Directory -Path (Join-Path -Path $Path -ChildPath "Extra\1.0.0") -Force }
 }

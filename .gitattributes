@@ -3,6 +3,8 @@
 * text=auto eol=crlf
 # Shell scripts run on Linux and always keep LF
 *.sh text eol=lf
+# The genuine OZOLogger files the tests install: their bytes must match the script's pinned SHA256 hashes, so Git never changes them
+Tests/Fixtures/** -text
 
 # Leave development and agent files out of GitHub's release archives (git archive)
 agents-documentation/ export-ignore

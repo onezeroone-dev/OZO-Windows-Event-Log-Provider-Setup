@@ -29,7 +29,7 @@ Function Move-OZOItem { [CmdletBinding(SupportsShouldProcess = $true)] Param ($L
 Function Remove-OZOItem { [CmdletBinding(SupportsShouldProcess = $true)] Param ($LiteralPath) Assert-OZOStubPath $LiteralPath; If ((Test-Path -LiteralPath $LiteralPath) -and $PSCmdlet.ShouldProcess($LiteralPath, "Delete")) { Remove-Item -LiteralPath $LiteralPath -Recurse -Force -Confirm:$false -ErrorAction Stop } }
 Function New-OZOFolder { [CmdletBinding(SupportsShouldProcess = $true)] Param ($LiteralPath) Assert-OZOStubPath $LiteralPath; If ((Test-Path -LiteralPath $LiteralPath -PathType Container) -eq $false -and $PSCmdlet.ShouldProcess($LiteralPath, "Create folder")) { $null = New-Item -ItemType Directory -Path $LiteralPath -Force -Confirm:$false -ErrorAction Stop } }
 Function Get-Module { Param ($Name, [Switch] $ListAvailable, $ErrorAction) }
-Function Save-Module { [CmdletBinding(SupportsShouldProcess = $true)] Param ($Name, $RequiredVersion, $Repository, $Path, [Switch] $Force) If ($env:OZO_GALLERY -eq "offline") { throw "Fake: the Gallery can't be reached." }; Assert-OZOStubPath $Path; $Folder = Join-Path -Path (Join-Path -Path $Path -ChildPath $Name) -ChildPath ([String]$RequiredVersion); $null = New-Item -ItemType Directory -Path $Folder -Force; [System.IO.File]::WriteAllText((Join-Path -Path $Folder -ChildPath ($Name + ".psd1")), ("@{ ModuleVersion = '" + $RequiredVersion + "' }")); [System.IO.File]::WriteAllText((Join-Path -Path $Folder -ChildPath ($Name + ".psm1")), "# fake") }
+Function Save-Module { [CmdletBinding(SupportsShouldProcess = $true)] Param ($Name, $RequiredVersion, $Repository, $Path, [Switch] $Force) If ($env:OZO_GALLERY -eq "offline") { throw "Fake: the Gallery can't be reached." }; Assert-OZOStubPath $Path; $Folder = Join-Path -Path (Join-Path -Path $Path -ChildPath $Name) -ChildPath ([String]$RequiredVersion); $null = New-Item -ItemType Directory -Path $Folder -Force; ForEach ($File in @(($Name + ".psd1"), ($Name + ".psm1"))) { [System.IO.File]::WriteAllBytes((Join-Path -Path $Folder -ChildPath $File), [System.IO.File]::ReadAllBytes((Join-Path -Path $env:OZO_FIXTURE -ChildPath $File))) }; If ([String]::IsNullOrEmpty($env:OZO_TAMPER) -eq $false) { [System.IO.File]::AppendAllText((Join-Path -Path $Folder -ChildPath $env:OZO_TAMPER), "`r`n# not the published bytes`r`n") } }
 Function Get-AuthenticodeSignature { Param ($LiteralPath) $Thumbprint = "19427FB7C35C0984D42122170FA173B9242D529D"; If ($env:OZO_SIGNER -eq "bad") { $Thumbprint = "0000000000000000000000000000000000000000" }; [PSCustomObject]@{ Status = "Valid"; SignatureType = "Authenticode"; SignerCertificate = [PSCustomObject]@{ Thumbprint = $Thumbprint }; TimeStamperCertificate = [PSCustomObject]@{ Thumbprint = "TS" } } }
 Function Update-Module { Param ($Name, $ErrorAction) [Console]::WriteLine("MODULE Update-Module " + $Name) }
 Function Install-Module { Param ($Name, $ErrorAction) [Console]::WriteLine("MODULE Install-Module " + $Name) }
@@ -50,7 +50,7 @@ If ($env:OZO_ACTION_THROWS -eq "1") { Function Get-OZOProviderAction { throw [Sy
         $Root = Join-Path -Path (Get-OZOTestDriveRoot) -ChildPath ("child-" + [Guid]::NewGuid().ToString("N"))
         $null = New-Item -ItemType Directory -Path (Join-Path -Path $Root -ChildPath "pf")
         $script:Root = $Root
-        $Variables = @{ OZO_TEST_ROOT = $Root; OZO_ARCH = "9"; OZO_REG = "0"; OZO_WEVT_FAIL = ""; OZO_GALLERY = ""; OZO_SIGNER = ""; OZO_ACTION_THROWS = "" }
+        $Variables = @{ OZO_TEST_ROOT = $Root; OZO_ARCH = "9"; OZO_REG = "0"; OZO_WEVT_FAIL = ""; OZO_GALLERY = ""; OZO_SIGNER = ""; OZO_ACTION_THROWS = ""; OZO_FIXTURE = $script:OZOLoggerFixture; OZO_TAMPER = "" }
         ForEach ($Key in $Machine.Keys) { $Variables[$Key] = $Machine[$Key] }
         Try {
             ForEach ($Key in $Variables.Keys) { [Environment]::SetEnvironmentVariable($Key, $Variables[$Key], "Process") }
@@ -110,6 +110,13 @@ Describe "Exit codes from powershell.exe -File (MF6)" {
     It "E9 a download signed by another certificate exits 1 (M1, D6)" {
         Invoke-OZOChild -Machine @{ OZO_SIGNER = "bad" }
         $script:Out | Should -Match "failed the signature check"
+        Test-Path -LiteralPath (Join-Path -Path $script:Root -ChildPath "pf\WindowsPowerShell\Modules\OZOLogger\1.2.1") | Should -BeFalse
+        $script:Code | Should -Be 1
+    }
+    It "E11 a download validly signed by the Sectigo certificate whose module file isn't the published 1.2.1 file exits 1 (N1)" {
+        # OZO_SIGNER stays empty, so the stubbed Get-AuthenticodeSignature reports Valid, timestamped and the Sectigo thumbprint for the tampered file
+        Invoke-OZOChild -Machine @{ OZO_TAMPER = "OZOLogger.psm1" }
+        $script:Out | Should -Match "OZOLogger\.psm1: Signed by 19427FB7C35C0984D42122170FA173B9242D529D; SHA256 [0-9A-F]{64} differs from the pinned hash"
         Test-Path -LiteralPath (Join-Path -Path $script:Root -ChildPath "pf\WindowsPowerShell\Modules\OZOLogger\1.2.1") | Should -BeFalse
         $script:Code | Should -Be 1
     }

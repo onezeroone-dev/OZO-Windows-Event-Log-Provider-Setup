@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-12 (later)
+
+- Agents: consultant, PaulBlart, Commela, Lawra, Pshelly
+- Version 1.1.0 decided (D10). PaulBlart's second read: no critical or high; N1 hash pin adopted (D11). Commela's docs pass; Lawra's SECURITY.md and GPL-2.0-only header; screenshot kept (D12).
+- Pshelly added the OZOLogger SHA256 pin and leftover cleanup: 180 unit tests pass on 5.1 (consultant's run).
+- Integration run on the AD lab client: two script bugs (I5 `-WhatIf` with Get-FileHash, I6 warning lost) and a NuGet bootstrap failure; all lab questions answered (DLL mapped by the service, `um` cleans the registry, `sl /e:true /ms:` works).
+
 ## 2026-12-12
 
 - Agents: consultant, Pshelly, PaulBlart, Linny

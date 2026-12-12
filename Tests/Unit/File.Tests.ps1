@@ -159,7 +159,7 @@ Describe "Structure: every change is behind ShouldProcess (MF3), and the tests c
         @($script:Ast.FindAll({ Param ($Node) $Node -is [System.Management.Automation.Language.VariableExpressionAst] -and $Node.VariablePath.IsGlobal }, $true)).Count | Should -Be 0
     }
     It "calls only commands that are harmless, its own functions, or faked in both the mocks and the child-process stubs" {
-        $Harmless = @("ForEach-Object", "Where-Object", "Select-Object", "Join-Path", "Split-Path", "Test-Path", "Get-ChildItem", "Get-Content", "Write-Verbose", "Write-Warning", "Set-StrictMode", "New-Object", "Get-FileHash", "Import-PowerShellDataFile", "Remove-Item", "New-Item")
+        $Harmless = @("ForEach-Object", "Where-Object", "Select-Object", "Sort-Object", "Join-Path", "Split-Path", "Test-Path", "Get-Item", "Get-ChildItem", "Get-Content", "Write-Verbose", "Write-Warning", "Set-StrictMode", "New-Object", "Get-FileHash", "Import-PowerShellDataFile", "Remove-Item", "New-Item")
         $Faked = @("Get-CimInstance", "Get-WinEvent", "New-WinEvent", "Get-Module", "Save-Module", "Get-AuthenticodeSignature")
         $External = @($script:Commands | ForEach-Object { $_.GetCommandName() } | Where-Object { $null -ne $_ -and $script:FunctionNames -notcontains $_ } | Sort-Object -Unique)
         @($External | Where-Object { $Harmless -notcontains $_ -and $Faked -notcontains $_ }) | Should -BeNullOrEmpty

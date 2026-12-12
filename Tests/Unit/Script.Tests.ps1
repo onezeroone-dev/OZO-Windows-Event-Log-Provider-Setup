@@ -63,9 +63,8 @@ BeforeAll {
         Param ([String] $Version = "1.2.1", [Switch] $Imported, [Switch] $PerUser)
         $Base = Join-Path -Path $global:OZOFake.ModuleFolder -ChildPath $Version
         If ($PerUser) { $Base = Join-Path -Path (Get-OZOTestDriveRoot) -ChildPath ("Documents\WindowsPowerShell\Modules\OZOLogger\" + $Version) }
-        $null = New-Item -ItemType Directory -Path $Base -Force
-        [System.IO.File]::WriteAllText((Join-Path -Path $Base -ChildPath "OZOLogger.psd1"), ("@{ ModuleVersion = '" + $Version + "' }"))
-        [System.IO.File]::WriteAllText((Join-Path -Path $Base -ChildPath "OZOLogger.psm1"), "# fake")
+        # The genuine 1.2.1 files (another version gets a manifest that declares it); files named in TamperedFile get other bytes
+        Set-OZOLoggerFile -Folder $Base -ManifestVersion $Version
         $global:OZOFake.Modules.Add([PSCustomObject]@{ Name = "OZOLogger"; Version = [Version]$Version; ModuleBase = $Base; Imported = [Boolean]$Imported })
     }
 }
@@ -423,6 +422,38 @@ Describe "ozo-windows-event-log-provider-setup.ps1 on a fake machine" {
             Invoke-OZOSut
             @($global:OZOFake.Saves).Count | Should -Be 0
             $script:ExitCode | Should -Be 1
+        }
+        It "M8 refuses a download whose module file is validly signed by the Sectigo certificate but isn't the published 1.2.1 file, installs nothing and exits 1 (N1)" {
+            New-OZOFakeMachine
+            $global:OZOFake.TamperedFile = @("OZOLogger.psm1")
+            Invoke-OZOSut
+            # The tampered file's signature, as the script sees it, is the genuine one; only its bytes differ
+            $Signature = New-OZOFakeSignature -Path "OZOLogger.psm1"
+            $Signature.Status | Should -Be "Valid"
+            $Signature.SignerCertificate.Thumbprint | Should -Be $script:OZOSectigoThumbprint
+            Test-Path -LiteralPath (Join-Path -Path $global:OZOFake.ModuleFolder -ChildPath "1.2.1") | Should -BeFalse
+            @(Get-ChildItem -LiteralPath $global:OZOFake.ModuleFolder -Force -ErrorAction SilentlyContinue).Count | Should -Be 0
+            (Get-OZOEventText) -join "`n" | Should -Match "OZOLogger\.psm1: Signed by 19427FB7C35C0984D42122170FA173B9242D529D; SHA256 [0-9A-F]{64} differs from the pinned hash"
+            $script:ExitCode | Should -Be 1
+        }
+        It "M9 exits 1, and downloads nothing, when an installed OZOLogger 1.2.1 is validly signed but isn't the published file (N1)" {
+            New-OZOFakeMachine
+            $global:OZOFake.TamperedFile = @("OZOLogger.psm1")
+            Set-OZOInstalledModule -Version "1.2.1"
+            Invoke-OZOSut
+            @($global:OZOFake.Saves).Count | Should -Be 0
+            (Get-OZOEventText) -join "`n" | Should -Match "differs from the pinned hash"
+            $script:ExitCode | Should -Be 1
+        }
+        It "M10 deletes the hidden .save- and .verify- folders that a killed run left, and nothing else (N7)" {
+            New-OZOFakeMachine
+            $Id = [Guid]::NewGuid().ToString("N")
+            $Stale = @((Join-Path -Path $global:OZOFake.ModuleFolder -ChildPath (".1.2.1.save-" + $Id)), (Join-Path -Path $global:OZOFake.ModuleFolder -ChildPath (".1.2.1.verify-" + $Id)))
+            ForEach ($Folder in $Stale) { Set-OZOLoggerFile -Folder (Join-Path -Path $Folder -ChildPath "OZOLogger\1.2.1") }
+            Invoke-OZOSut
+            ForEach ($Folder in $Stale) { Test-Path -LiteralPath $Folder | Should -BeFalse }
+            @(Get-ChildItem -LiteralPath $global:OZOFake.ModuleFolder -Force).Name | Should -Be @("1.2.1")
+            $script:ExitCode | Should -Be 0
         }
     }
 
