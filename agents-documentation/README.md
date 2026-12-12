@@ -39,4 +39,6 @@ anyone new. Commela builds the credits in the repo's root README from this
 list, so keep it accurate and don't remove past contributors.
 
 - Claude (consultant): onboarding setup and coordination
-- Pshelly: PowerShell expert; onboarding plan
+- Pshelly: PowerShell expert; onboarding plan, code review, fixes and test suite
+- PaulBlart: security review
+- Linny: event log behaviour checks (DLL locking, removal, channel size, bitness)

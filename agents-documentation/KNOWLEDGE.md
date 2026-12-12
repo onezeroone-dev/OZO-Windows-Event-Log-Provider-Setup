@@ -1,85 +1,183 @@
 # Knowledge
 
-Labels: **Verified** (observed or tested, with evidence) · **Inferred**
-(reasoned, not tested) · **Hypothesis** (to be tested)
+Labels: **Verified** (observed or tested, with evidence) ? **Inferred**
+(reasoned, not tested) ? **Hypothesis** (to be tested)
+
+General PowerShell and Pester pitfalls are in
+`~/Git/Orchestrator/claude/knowledge/powershell-pitfalls.md`; this file keeps
+only what's specific to this script.
 
 ## Environment and commands
 
-- **No automated test suite exists.** Planned command once it does:
-  `Invoke-Pester -Path ./tests -Output Detailed` from the repo root.
-  **Verified** (2026-12-04): repo file listing
-- Lint: `Invoke-ScriptAnalyzer -Path . -Recurse` (no settings file; default
-  rules). Baseline 2026-12-04 (PSScriptAnalyzer 1.25.0, PowerShell 7.6.10):
-  27 Warning `PSAvoidGlobalVars` (lines 166-321), 4 Information
-  `PSAvoidTrailingWhitespace`. **Verified** (2026-12-04)
+- **Unit tests** (Pester 5.5 or later, Windows PowerShell 5.1, a session that
+  isn't elevated; the runner refuses elevation and PowerShell 7), from the
+  repo root:
+  `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-UnitTests.ps1`
+  From Claude Code's tools, start 5.1 through Bash with
+  `env -u PSModulePath powershell.exe ...` (see the pitfalls file, "Running
+  Windows PowerShell 5.1 alongside PowerShell 7"). 161 tests, about 75
+  seconds; all passed 2026-12-12 on 5.1.26100 with Pester 6.2.0. **Verified**
+- **Old-code check:** `.\Tests\Invoke-UnitTests.ps1 -ScriptPath <copy of
+  another version>` runs only the whole-script and exit-code tests against
+  that copy. Against v1.0.1 (`git show 11d48c8:ozo-windows-event-log-provider-setup.ps1`,
+  saved with CRLF), 55 of 65 fail, as they should; the 10 that pass are
+  behaviours v1.0.1 already had right (fresh install, idempotence, x86 DLL,
+  exit 1 when the processor probe throws, and so on). **Verified** 2026-12-12
+- **Integration tests** (tagged `Integration`; register and remove the real
+  provider): only on the lab client VM, elevated, and only when asked:
+  `.\Tests\Invoke-IntegrationTests.ps1 -LabComputerName <that machine>`. The
+  runner refuses any other machine and the human's workstation. They also
+  write a findings file answering D7's two lab questions (does the Event Log
+  service keep the DLL mapped; what `wevtutil um` leaves in the registry).
+  **Not run yet.**
+- **Lint:** PSScriptAnalyzer 1.25.0 with `PSScriptAnalyzerSettings.psd1`
+  (Error and Warning), leaving out `Tests\Repro`, which is archived review
+  evidence against v1.0.1:
+  `Get-ChildItem -Path . -Recurse -Include *.ps1, *.psm1, *.psd1 | Where-Object { $_.FullName -notlike '*\Tests\Repro\*' } | Invoke-ScriptAnalyzer -Settings .\PSScriptAnalyzerSettings.psd1`
+  0 findings on 5.1 and 7.6.10, and 0 at Information level, 2026-12-12.
+  Suppressions: `PSAvoidGlobalVars` and
+  `PSUseShouldProcessForStateChangingFunctions` in the test support and the
+  two test files that use the fake machine (justified in each file); none in
+  the script. **Verified**
 - Building the DLLs needs the Windows SDK (`mc.exe`, `rc.exe`), Visual Studio
   build tools (`link.exe`) and, to edit the manifest, `ecmangen.exe` from SDK
   10.0.15063.468. `ozo-messages-compile.cmd` runs the build; outputs are
   gitignored. **Verified**: MANIFEST.md, .gitignore
-- Tooling on the human's workstation 2026-12-04: PowerShell 7.6.10 and 5.1,
-  PSScriptAnalyzer 1.25.0, Pester 6.2.0, OZOLogger 1.1.0. **Verified**
+- **Regenerating the embedded manifest** after changing `ozo-messages.man`
+  (D8), from the repo root in a checkout with this repo's `.gitattributes`:
+  `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath .\ozo-messages.man).ProviderPath))`
+  and paste the result into `$manifestBase64`; then update the SHA256 pin in
+  `Tests\Unit\File.Tests.ps1`. **Verified** 2026-12-12 (that's how the
+  current value was made).
 
 ## Architecture and key facts
 
 - Provider "One Zero One", GUID `{1A87849A-29DF-464E-8AE9-71D981A0667C}`,
   channel `One Zero One/Operational`, event IDs 1000/1001/1002
   (Information/Warning/Error), two string fields (script name, message).
-  These are a public contract used by OZOLogger and other OZO scripts.
-  **Verified**: embedded manifest and GUIDE.md
-- Files are written to `%ProgramFiles%\One Zero One\OZO-Windows-Event-Log-Provider\`
-  (`ozo-messages.dll`, `ozo-messages.man`). **Verified**: code lines 67-69, manifest
-- The embedded `$manifestXML` matches `ozo-messages.man` apart from
-  whitespace. **Verified** (2026-12-04): whitespace-normalised comparison
-- The DLLs are embedded as base64 strings (`$dllx86Base64`,
-  `$dllx64Base64`); there is no hash or signature check that they match a
-  build of the manifest. **Verified**: code lines 271-272
-- Architecture selection uses `CIM_Processor.Architecture`: 0 = x86,
-  9 = x64; anything else (ARM64 = 12) is rejected. **Verified**: code lines 99-109
-- The script defines its own `Write-OZOProvider`, shadowing OZOLogger's
-  export of the same name, because OZOLogger may not be installed yet.
-  Falls back to `Microsoft-Windows-PowerShell` event 4100. **Verified**: code lines 249-267
-- `#Requires -RunAsAdministrator`; no module requirements; no version or
-  edition declared. **Verified**: line 1
+  These are a public contract used by OZOLogger and other OZO scripts; a
+  static test checks them in the embedded manifest. **Verified**
+- Files go to `<Program Files>\One Zero One\OZO-Windows-Event-Log-Provider\`
+  (`ozo-messages.dll`, `ozo-messages.man`). Program Files comes from
+  `[Environment]::GetFolderPath('ProgramFiles')` and `wevtutil.exe` from
+  `[Environment]::SystemDirectory`, not from environment variables
+  (PaulBlart L2). **Verified** by a unit test that plants `windir` and
+  `ProgramFiles`.
+- **32-bit PowerShell on 64-bit Windows** relaunches itself through
+  `%windir%\Sysnative\WindowsPowerShell\v1.0\powershell.exe` (found with
+  `GetFolderPath('Windows')`), passing `-Remove`, `-WhatIf`, `-Confirm`,
+  `-Verbose`, `-Debug` and `-NonInteractive` when set, and exits with the
+  child's code. The child is marked with the process environment variable
+  `OZO_WEL_RELAUNCHED=1`, so a child that is still 32-bit exits 1 instead of
+  looping. After the relaunch the script is always native, so the path
+  functions need no WOW64 branches (D7). **Verified** by a real run from
+  SysWOW64's `powershell.exe` with a stubbed copy (ExitCode.Tests W64a-c).
+- **Embedded payload:** `$dllx86Base64`, `$dllx64Base64` and
+  `$manifestBase64`, all base64 of exact file bytes.
+  - x86 DLL SHA256 `54050EB63E2906CFF787AB62358E775175A4EB0212C581F4751B4D8D494DCD2A`,
+    x64 DLL SHA256 `175EFEFDF9E4EBDAA3A1461F86E01CE8DD57266DACB00B90F88CB43D27D9F1A9`:
+    2,560-byte resource-only images (`.rdata` and `.rsrc` only, nothing
+    executable, entry point 0, no imports). Pinned with a PE-shape check in
+    `Tests\Unit\File.Tests.ps1` (PaulBlart L3). **Verified**
+  - Manifest: the exact bytes of `ozo-messages.man` **as checked out with
+    this repo's `eol=crlf`**: 2,441 bytes, ASCII, **CRLF** line endings, no
+    byte order mark, no final newline; SHA256
+    `449C69E8C9E0D4CB8744FD0C258D7CBE9959191171C8C08A399C464C0436C6B6`. Git
+    stores the file with LF, so the base64 matches the working tree, not the
+    blob; the unit test compares with the working-tree bytes (D8).
+    **Verified**
+- **Change detection** is a byte comparison of each installed file with its
+  payload (case-sensitive base64, `-cne`). A manifest written by v1.0.1
+  (`Out-File`, UTF-16 LE with a BOM) therefore differs, and such machines get
+  one update on their first run of the new version. **Verified** (T2b)
+- **Decision:** `Get-OZOProviderAction` returns Install, Update, Skip, Remove
+  or NothingToRemove from (provider registered, files changed, `-Remove`).
+- **Update order (MF8, Linny's lab checks):** write `.new-<id>` files and read
+  them back; rename the installed files to `.old-<id>` and the new ones into
+  place; read the channel's settings; `wevtutil um` with the `.old` manifest;
+  `im` the new one; set up the channel; delete the `.old` files (a refusal is
+  a warning; the next run clears leftovers). If `im` fails, the `.old` files
+  are renamed back and registered again. Renaming works while the service
+  maps the DLL; overwriting doesn't. **Verified** on the workstation with a
+  child process holding the DLL by `LoadLibraryExW(path, 0, 0x22)`
+  (Functions.Tests, "mapped by another process").
+- **Channel (D7):** enabled, at least 20 MB (`/ms:20971520`), never smaller
+  than the size before an update or now; retention is left at the manifest
+  default (circular). On the already-current path a disabled channel is
+  enabled with a warning, and a smaller one grown. `Set-OZOProviderChannel`
+  is the one place for channel settings.
+- **OZOLogger (D6):** exactly 1.2.1, for all users, saved with
+  `Save-Module -Repository PSGallery -RequiredVersion 1.2.1 -Force` into a
+  hidden folder beside the version folders, checked with the verified-upgrade
+  procedure's `Test-OZOModuleFile` against the Sectigo thumbprint
+  `19427FB7C35C0984D42122170FA173B9242D529D` and the manifest's version,
+  moved to a hidden staging folder, checked again, then renamed to `1.2.1`.
+  `-Force` there only stops the NuGet-bootstrap and untrusted-repository
+  prompts (SF9); `Save-Module` has no publisher check to bypass. A newer
+  version for all users is left alone. Never `Install-Module` or
+  `Update-Module`.
+- **Exit codes:** 0 success (also: nothing to remove, Gallery unreachable,
+  `-WhatIf`), 1 failure, or the 64-bit child's code after a relaunch. One
+  `exit` at the end of the script, behind a `Try`/`Catch`.
+- **Testability:** plain functions; every change is behind its own
+  `ShouldProcess` in a thin wrapper (`Invoke-OZOWevtutil`,
+  `Write-OZOProviderFile`, `Move-OZOItem`, `Remove-OZOItem`, `New-OZOFolder`,
+  `Set-OZOProviderChannel`, and the top-level install, remove and module
+  functions); no globals; `Set-StrictMode -Version Latest`.
+
+## Test design
+
+- `Tests\Unit\Script.Tests.ps1`: runs a sandbox copy (line 1 removed; the
+  test asserts it is exactly `#Requires -RunAsAdministrator`) against a fake
+  machine in a global hashtable (`$global:OZOFake`). The script's own
+  wrappers are replaced by throwing stubs with the real parameter blocks, then
+  mocked; a Pester mock (an alias) wins over a function the script defines
+  itself. **Verified** 2026-12-12 on 5.1.
+- `Tests\Unit\ExitCode.Tests.ps1`: real `powershell.exe -File` runs of a
+  copy with stub functions inserted before `# MAIN`, for the exit codes that
+  Pester's `try` hides, and the real 32-bit relaunch.
+- `Tests\Unit\Functions.Tests.ps1`: the real functions, loaded by AST, with
+  file writes in TestDrive.
+- `Tests\Unit\File.Tests.ps1`: static checks: parse on 5.1 and 7, `#Requires`,
+  ASCII and CRLF, the manifest and DLL pins, and the structure (every .NET
+  write and native call is in its wrapper behind `ShouldProcess`; every
+  outside command has a mock and a child-process stub).
+- Both whole-script files take `-ScriptPath`, so the same tests run against
+  v1.0.1 to show which bugs they catch.
+- `Tests\Repro\M2-2026-12-12\`: Pshelly's M2 review harness and repros,
+  kept as evidence; they target v1.0.1 and aren't part of the suite.
 
 ## Pitfalls and fixes
 
-- `(Compare-Object ...) -eq $true` (lines 121, 144) is never true:
-  `Compare-Object` returns difference objects or nothing, never `$true`.
-  So whenever the DLL or manifest already exists, the script decides "not
-  changed" and an existing install is never updated. **Verified** (2026-12-04)
-  that the expression yields a falsy result for differing inputs on PS 7.6.10
-  and 5.1; the consequence for the script is **Inferred**
-- `-Remove` when the provider does not exist falls through to the
-  "does not exist" branch and **installs** it (lines 166-180).
-  **Inferred**: code reading
-- `SupportsShouldProcess` is declared but never used; `wevtutil` via
-  `Start-Process` and `[IO.File]::WriteAllBytes` ignore `-WhatIf`, so
-  `-WhatIf` makes real changes. **Inferred**
-- `wevtutil` exit codes are never checked (`Start-Process` without
-  `-PassThru`), so failed registration is reported as success. **Inferred**
-- `Set-Variable -Name $Global:oesConfiguration -Option ReadOnly` (line 318)
-  passes the object as the variable name, so the configuration is not made
-  read-only. **Inferred**
-- `Get-Module -Name OZOLogger` without `-ListAvailable` (line 222) only sees
-  imported modules, so on a fresh machine OZOLogger is reported "not
-  available" and never installed. **Inferred**
-- `RemoveProvider` writes the payload manifest into the Program Files folder
-  when it's missing, without creating the folder first (line 196).
-  **Inferred**
-- On a multi-socket machine `CIM_Processor` returns several objects, and
-  assigning the array to the `[Int16]` property may throw. **Hypothesis**
-- The fallback `New-WinEvent` call (line 265) passes the payload
-  positionally after `-Id`. **Hypothesis**: check parameter positions
-- **Unpinned module install:** `InstallModules` (around lines 219-245) runs
-  an unpinned `Update-Module`/`Install-Module` for OZOLogger when OZOLogger
-  is loaded in the session. OZO-Lab's build therefore runs this script in a
-  child `powershell.exe` without importing OZOLogger first. **Inferred**
-  (Linny, reading, 2026-12-05; moved here from OZO-Lab's KNOWLEDGE.md).
+Found in the M2 review (`reviews/m2-code-review-2026-12-12.md`) and fixed on
+2026-12-12; the test that fails on v1.0.1 is named after each.
+
+- `(Compare-Object ...) -eq $true` was never true, so an existing install
+  was never updated (MF1). Fixed with a case-sensitive byte comparison.
+  Tests: T3, T4, Test-OZOFileCurrent.
+- `-Remove` without the provider installed it (MF2). Tests: T6, E6.
+- `-WhatIf` changed the machine: `Start-Process` has no `-WhatIf` on 5.1 and
+  `WriteAllBytes` ignores it (MF3). Tests: W1-W4, E10, the wrappers' tests.
+- `wevtutil` exit codes were ignored (MF4). Tests: T7b, T8, T8b, E5.
+- `Get-Module` without `-ListAvailable` meant OZOLogger was never installed
+  (MF5, shipped with PaulBlart M1). Tests: M2, M3.
+- The script always exited 0 (MF6). Tests: E2, E5, E7, E9, T9.
+- `CIM_Processor` returns one object per socket, so two-socket servers failed
+  (MF7). Tests: T10, E4.
+- An update unregistered the provider before writing files (MF8). Tests:
+  T11, T11b, T12, T12b, and the mapped-DLL test.
+- `Set-Variable -Name $Global:oesConfiguration` made nothing read-only (SF1);
+  global state was left behind and reused (SF2). Tests: G1, G2, the static
+  "no global variables" test.
+- `-Remove` with the folder missing never unregistered (SF3). Test: T7.
+- Version 1.0.1 crashed under `-WhatIf` on a fresh machine before reaching
+  `wevtutil`, so "no wevtutil call" alone passes for the wrong reason; W1 and
+  E10 also assert that nothing threw.
 
 ## Developed expertise
 
-- Script-level code runs on load and `#Requires -RunAsAdministrator` also
-  applies to dot-sourcing, so tests need a structural change or AST
-  loading. Pester mocks may not reach commands called from inside
-  PowerShell class methods. **Hypothesis**: prove with a small spike before
-  committing to a test design
+- Pester mocks do reach commands called from class methods (the old
+  hypothesis was refuted in the M2 spike); the script no longer has classes.
+- A `ParamBlockAst`'s extent doesn't include its attributes, so a stub built
+  from it loses `[CmdletBinding()]` and the common parameters. **Verified**
+  2026-12-12 (reported for the shared pitfalls file).

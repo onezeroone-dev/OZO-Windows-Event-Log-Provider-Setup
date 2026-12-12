@@ -1,6 +1,7 @@
 # OZO Windows Event Log Provider Setup: onboarding plan (variant 1)
 
-Status: Draft, written by Pshelly on 2026-12-04, awaiting the human's approval.
+Status: **Selected.** Written by Pshelly on 2026-12-04; approved by the human
+on 2026-12-12 with the amendments marked "(2026-12-12)" below.
 
 ## Scope
 
@@ -13,10 +14,11 @@ must not change. The script name and `-Remove` must keep working.
 ## (a) Read and understand
 
 Done on 2026-12-04 at onboarding depth; see [../KNOWLEDGE.md](../KNOWLEDGE.md).
-To settle with the human:
-1. ARM64 support (rejected today; ARM64 Windows laptops are common now).
-2. Whether installing OZOLogger from the Gallery at run time is wanted.
-3. Supported PowerShell targets (5.1 only, or 5.1 and 7).
+Settled by the human on 2026-12-12:
+1. ARM64: not supported (DECISIONS D2).
+2. Installing OZOLogger from the Gallery at run time: kept (D3).
+3. PowerShell targets: Windows PowerShell 5.1 only (D4). The script gains
+   `#Requires -Version 5.1` and must still parse in `pwsh`.
 
 ## (b) Initial code review (Pshelly)
 
@@ -88,8 +90,8 @@ drift); the embedded DLL base64 decodes to a valid PE image.
 **Integration tests (tagged `Integration`, only when asked):** real install,
 re-run (idempotent), update, write an event with `New-WinEvent` and read it
 back, then `-Remove`, all on the lab **client VM**
-(`~/Git/Orchestrator/claude/labs/ozo-ad-lab.md`; Windows 11 Enterprise
-Evaluation, expires 2026-12-27). Registering a provider is machine-wide
+(`~/Git/Orchestrator/claude/labs/ozo-ad-lab.md`, which has the current
+evaluation dates). Registering a provider is machine-wide
 state, so not on the human's workstation. Not started for this task.
 
 **Command:** `Invoke-Pester -Path ./tests -Output Detailed`; add it to the
@@ -109,8 +111,20 @@ complete.
   and size of the Operational log), and whether removal leaves registry
   residue under the WINEVT publishers key.
 
+## (e) Release (2026-12-12)
+
+The same cycle as the AD scripts, after M2 to M4:
+
+1. Lawra: licence, copyright line and credits check.
+2. Add `SECURITY.md` (the repo is public and on the Gallery, and has none).
+3. Contesta audits the suite; her run is the one reported.
+4. `merge-release` (squash-merge `development` into `main`, tagged release).
+5. The human publishes with OZO-Publish-PowerShell 2.0.0, and the consultant
+   verifies the release
+   (`~/Git/Orchestrator/claude/knowledge/powershell-gallery-publishing.md`).
+
 ## Done when
 
 M2 to M4 are marked done in PLAN.md with evidence, PSScriptAnalyzer is clean
 at Warning and above (or each remaining warning justified), and Contesta's
-run is recorded.
+run is recorded; then M5 (release) as in section (e).

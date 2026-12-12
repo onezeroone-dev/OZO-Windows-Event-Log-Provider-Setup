@@ -13,15 +13,23 @@ provider name, GUID, event IDs and channel).
 
 Legend: `[x]` done · `[~]` in progress · `[ ]` pending · `[-]` dropped
 
-- [ ] **M1: Understand the project**: onboarding read done 2026-12-04;
-  open questions in STATUS.md answered by the human. Plan: [plans/ozo-windows-event-log-provider-setup-onboarding-plan-1.md](plans/ozo-windows-event-log-provider-setup-onboarding-plan-1.md), section (a)
-- [ ] **M2: Initial code review**: Pshelly's review, grouped must fix / should
-  fix / consider. Plan section (b)
+- [x] **M1: Understand the project**: onboarding read done 2026-12-04;
+  open questions answered by the human 2026-12-12 (D2 to D4). Plan: [plans/ozo-windows-event-log-provider-setup-onboarding-plan-1.md](plans/ozo-windows-event-log-provider-setup-onboarding-plan-1.md), section (a)
+- [x] **M2: Initial code review**: Pshelly's review, grouped must fix / should
+  fix / consider. Plan section (b). Done 2026-12-12:
+  [reviews/m2-code-review-2026-12-12.md](reviews/m2-code-review-2026-12-12.md)
+  and PaulBlart's [reviews/security-review-2026-12-12.md](reviews/security-review-2026-12-12.md);
+  the human's choices are D6. The fixes are done with M4 (test first).
 - [ ] **M3: Comments and documentation pass with Commela**: plan section (c)
-- [ ] **M4: Automated test suite (CRITICAL, missing)**: plan section (d)
+- [~] **M4: Automated test suite**: plan section (d). Fixes and suite done
+  2026-12-12 by Pshelly (161 unit tests pass on 5.1, run by the consultant;
+  PSScriptAnalyzer 0 findings). Pending: integration run on the lab client
+  VM and Contesta's audit
+- [ ] **M5: Release**: Lawra, `SECURITY.md`, Contesta, `merge-release`,
+  the human publishes, the consultant verifies. Plan section (e)
 
 ## Plan variants
 
 | Plan file | Status | Notes |
 |---|---|---|
-| `plans/ozo-windows-event-log-provider-setup-onboarding-plan-1.md` | Draft | Written by Pshelly 2026-12-04; awaiting the human's approval |
+| `plans/ozo-windows-event-log-provider-setup-onboarding-plan-1.md` | **Selected** | Written by Pshelly 2026-12-04; approved by the human 2026-12-12 with amendments (D5) |

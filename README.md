@@ -24,6 +24,15 @@ ozo-windows-event-log-provider-setup
 |---------|-----------|
 |`Remove`|Removes the _One Zero One_ provider.|
 
+## Testing
+The unit tests need Pester 5.5 or later and run in Windows PowerShell 5.1, in a session that isn't elevated. Every command that reads or changes the machine is faked, so they never register or remove the real provider. From the repository root:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-UnitTests.ps1
+```
+
+The integration tests register and remove the real provider, so they run only on a lab machine, elevated: `.\Tests\Invoke-IntegrationTests.ps1 -LabComputerName <that machine's name>`.
+
 ## Notes
 This script requires an x86 or x64 processor architecture. For guidance on leveraging the One Zero One Windows event log provider in your scripts, please see **[GUIDE.md](GUIDE.md)**.
 

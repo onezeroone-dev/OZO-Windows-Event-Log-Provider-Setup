@@ -9,3 +9,7 @@
 | Local behaviour check of `Compare-Object ... -eq $true` in pwsh 7.6.10 and powershell 5.1 | 2026-12-04 | The change-detection expression is always falsy | Current |
 | `~/Git/Orchestrator/claude/CLAUDE.md`, `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md` | 2026-12-04 | Testing standard, compatibility rule, lab client VM | Current |
 | [Win32_Processor](https://learn.microsoft.com/windows/win32/cimwin32prov/win32-processor) (linked from the script) | not fetched | Architecture codes 0/9/12 | To confirm in M2 |
+| [reviews/m2-code-review-2026-12-12.md](reviews/m2-code-review-2026-12-12.md) | 2026-12-12 | Confirmed bugs with repros; testability spike (Pester mocks reach class methods) | Current |
+| [reviews/security-review-2026-12-12.md](reviews/security-review-2026-12-12.md) | 2026-12-12 | Security findings; DLLs rebuild identically from `ozo-messages.man`; PowerShellGet 2.2.5 defaults to CurrentUser scope | Current |
+| [reviews/linny-lab-checks-2026-12-12.md](reviews/linny-lab-checks-2026-12-12.md) | 2026-12-12 | Mapped DLL can't be overwritten but can be renamed; 1 MB is the schema minimum; bitness doesn't matter; Microsoft Learn sources inside | Current (two lab questions open) |
+| `~/Git/Orchestrator/claude/knowledge/verified-module-upgrade.md` | 2026-12-12 | Save, verify signatures, then copy: the model for the OZOLogger install (D6) | Current |
