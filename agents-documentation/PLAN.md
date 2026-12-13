@@ -21,14 +21,14 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` pending · `[-]` dropped
   and PaulBlart's [reviews/security-review-2026-12-12.md](reviews/security-review-2026-12-12.md);
   the human's choices are D6. The fixes are done with M4 (test first).
 - [x] **M3: Comments and documentation pass with Commela** (done 2026-12-12; Lawra's licence pass too): plan section (c)
-- [~] **M4: Automated test suite**: plan section (d). Fixes and suite done
-  2026-12-12 by Pshelly (161 unit tests pass on 5.1, run by the consultant;
-  PSScriptAnalyzer 0 findings). N1 hash pin added (180 tests). Integration run on
-  the lab client 2026-12-12 found two script bugs; the D13-D15 fixes followed
-  (222 unit tests pass), and integration run 2 passed 13 of 13. Pending: a lab
-  rerun of the F1/F2-fixed integration tests and Contesta's audit
-- [~] **M5: Release**: Lawra, `SECURITY.md` (done 2026-12-12), Contesta, `merge-release`,
-  the human publishes, the consultant verifies. Plan section (e)
+- [x] **M4: Automated test suite**: plan section (d). Done 2026-12-12:
+  Pshelly's fixes and suite (222 unit tests; PSScriptAnalyzer 0 findings);
+  integration run 3 on the AD lab client 13 of 13
+  ([reviews/integration-run-3-2026-12-12.md](reviews/integration-run-3-2026-12-12.md));
+  Contesta's audit green and sound, 18 of 19 mutants killed (LOG.md)
+- [x] **M5: Release**: plan section (e). Done 2026-12-12: v1.1.0 released on
+  GitHub and published to the PowerShell Gallery by the human; the consultant
+  verified the package against the tag and its signature (LOG.md)
 
 ## Plan variants
 

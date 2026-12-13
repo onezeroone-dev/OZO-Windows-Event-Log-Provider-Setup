@@ -31,6 +31,12 @@ only what's specific to this script.
   service keep the DLL mapped; what `wevtutil um` leaves in the registry).
   Last run: 13 of 13 passed on the AD lab client, 2026-12-12 (run 3,
   `reviews/integration-run-3-2026-12-12.md`; run 2 is its own file).
+- **Version bump at release:** `Tests/Unit/File.Tests.ps1` asserts the exact
+  PSScriptInfo `.VERSION` (now 1.1.0), so the next release changes both the
+  script and that test, then reruns the unit suite. **Verified** 2026-12-12.
+- **Copying the repo to the lab client:** `.gitattributes` marks `Tests/` as
+  `export-ignore`, so `git archive` leaves the tests out; copy the files from
+  `git ls-files` instead. **Verified** 2026-12-12 (Pshelly, run 3).
 - **Lint:** PSScriptAnalyzer 1.25.0 with `PSScriptAnalyzerSettings.psd1`
   (Error and Warning), leaving out `Tests\Repro`, which is archived review
   evidence against v1.0.1:
