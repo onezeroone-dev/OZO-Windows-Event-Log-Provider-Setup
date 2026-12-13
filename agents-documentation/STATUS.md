@@ -4,7 +4,7 @@ Last handoff: 2026-12-12
 
 **Latest release: v1.1.0** (2026-12-12, squash-merge `8b49fb7`,
 https://github.com/onezeroone-dev/OZO-Windows-Event-Log-Provider-Setup/releases/tag/v1.1.0).
-Not yet on the PowerShell Gallery. Release 1.1.0 (D10) was tested and
+**On the PowerShell Gallery, signed and verified** (2026-12-12). Release 1.1.0 (D10) was tested and
 audited before the merge. The human's choices on the lab findings are D13 to D15
 (Pshelly implemented them test first; PaulBlart's third read found nothing
 critical, high or medium; Commela and Lawra updated the wording).
@@ -24,10 +24,7 @@ None.
 
 ## Next steps
 
-1. **The human publishes 1.1.0** to the PowerShell Gallery with
-   OZO-Publish-PowerShell 2.0.0; then the consultant verifies
-   (`claude/knowledge/powershell-gallery-publishing.md`).
-2. **Next cycle, for Pshelly** (Contesta's findings, all low, none blocking):
+1. **Next cycle, for Pshelly** (Contesta's findings, all low, none blocking):
    - Mutant MO survived: add `@{ Version = "10.0.0.0" }` to the
      "does nothing when NuGet ... is installed" cases in the
      `Install-OZONuGetProvider (SF9)` Describe, `Tests/Unit/Functions.Tests.ps1`

@@ -7,6 +7,7 @@ Newest first. Use 3–6 lines per session.
 - Agents: Pshelly (integration run 3 on the AD lab, 13/13, F1/F2 proven), Contesta (audit, above), Commela (README credit for Contesta).
 - Version bumped to 1.1.0 in PSScriptInfo and in File.Tests.ps1; the consultant's unit run after the bump: 222 passed, 0 failed.
 - Squash-merged PR #3 into `main` as `8b49fb7`; released **v1.1.0** (immutable), https://github.com/onezeroone-dev/OZO-Windows-Event-Log-Provider-Setup/releases/tag/v1.1.0. `development` rebuilt from `main`.
+- The human published 1.1.0 to the Gallery. Verified: `Packages(Id,Version)` 200; `ozo-publish-powershell.ps1 -VerifyOnly` "Verified"; independently, `Save-Script` 1.1.0 is Valid, signed by thumbprint `19427FB7...529D`, timestamped, and its bytes are the tag's `git archive` copy plus CRLF and the signature block.
 
 ## 2026-12-12 (Contesta: official run and test audit for 1.1.0)
 
