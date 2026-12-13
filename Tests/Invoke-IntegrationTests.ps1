@@ -5,6 +5,8 @@
     The integration tests run the real script, elevated: they register, update and remove the real "One Zero One" provider and install OZOLogger. Run them only on the lab client VM, when asked. The script refuses to run unless the session is elevated, it is Windows PowerShell 5.1, and LabComputerName matches this computer's name; it also refuses the human's workstation.
 
     It writes the tests' observations (whether the Event Log service maps the DLL, what wevtutil um leaves in the registry, whether OZOLogger was installed) to a findings file and prints its path. It exits with 0 only when every test passed.
+
+    Before a run, move the OZOLogger folder out of C:\Program Files\WindowsPowerShell\Modules. Test I9 counts only an OZOLogger 1.2.1 that this run installed, or a warning from this run that the Gallery or the NuGet provider couldn't be reached, so it fails if OZOLogger is left there. To exercise the NuGet provider install as well, also move the all-users NuGet provider (C:\Program Files\PackageManagement\ProviderAssemblies\nuget) aside.
     .PARAMETER LabComputerName
     This computer's name, typed out, as confirmation that this is the lab machine.
     .PARAMETER Output

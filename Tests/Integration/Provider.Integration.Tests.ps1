@@ -162,14 +162,24 @@ Describe "The real script on the lab client VM" -Tag "Integration" {
         Add-OZOFinding ("32-bit -Remove then install through the relaunch: relaunch messages in the One Zero One log " + $Own.Count + ", in the PowerShell log " + $Fallback.Count + "; the One Zero One log holds " + @(Get-WinEvent -LogName $script:Channel -ErrorAction SilentlyContinue).Count + " events after the reinstall.")
     }
     It "I9 installed OZOLogger 1.2.1 for all users (and the NuGet provider if it was missing), or warned that the Gallery or the NuGet provider couldn't be reached" {
-        $Installed = Test-Path -LiteralPath (Join-Path -Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)) -ChildPath "WindowsPowerShell\Modules\OZOLogger\1.2.1\OZOLogger.psd1")
+        $ModuleFolder = Join-Path -Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)) -ChildPath "WindowsPowerShell\Modules\OZOLogger\1.2.1"
         # Only events since the tests started count (the install in I2 wrote them), so a warning from an earlier run can't pass this test; no events at all is an error, which leaves the list empty
         $Events = @(Get-WinEvent -FilterHashtable @{ LogName = $script:Channel; StartTime = $script:RunStart } -ErrorAction SilentlyContinue)
+        # Installed counts only when this run installed it: the manifest is there and this run logged the install, so a 1.2.1 left from before the run (not moved aside) can't pass this test
+        $Present = Test-Path -LiteralPath (Join-Path -Path $ModuleFolder -ChildPath "OZOLogger.psd1")
+        $InstallLogged = @($Events | Where-Object { $_.Message -match "Installed OZOLogger 1\.2\.1 for all users after checking its signatures" }).Count -gt 0
+        $Installed = $Present -and $InstallLogged
+        $Created = "n/a"
+        # Determine if the version folder exists; then record when it was made, for the findings
+        If (Test-Path -LiteralPath $ModuleFolder -PathType Container) {
+            $Created = (Get-Item -LiteralPath $ModuleFolder).CreationTime.ToString("s")
+        }
         $Warned = @($Events | Where-Object { $_.Message -match "Unable to download OZOLogger 1\.2\.1" }).Count -gt 0
         $NuGetWarned = @($Events | Where-Object { $_.Message -match "Unable to install the NuGet package provider" }).Count -gt 0
         $NuGetInstalled = @($Events | Where-Object { $_.Message -match "Installed the NuGet package provider for all users" }).Count -gt 0
-        ($Installed -or $Warned -or $NuGetWarned) | Should -BeTrue
-        Add-OZOFinding ("OZOLogger 1.2.1 installed for all users: " + $Installed + "; Gallery warning: " + $Warned + "; NuGet provider installed by the script: " + $NuGetInstalled + "; NuGet warning: " + $NuGetWarned)
+        Add-OZOFinding ("OZOLogger 1.2.1 installed for all users by this run: " + $Installed + " (manifest present " + $Present + ", install logged " + $InstallLogged + ", version folder created " + $Created + ", tests started " + $script:RunStart.ToString("s") + "); Gallery warning: " + $Warned + "; NuGet provider installed by the script: " + $NuGetInstalled + "; NuGet warning: " + $NuGetWarned)
+        # The finding is recorded first, so it's there even when this assertion fails
+        ($Installed -or $Warned -or $NuGetWarned) | Should -BeTrue -Because "this run should install OZOLogger 1.2.1 or warn why it couldn't; move an installed OZOLogger aside before the run"
     }
     It "I10 -Remove unregisters, deletes the folder (or warns), and records what stays in the registry and the log file" {
         $Start = Get-Date
@@ -206,9 +216,15 @@ Describe "The real script on the lab client VM" -Tag "Integration" {
         If ($Leftover) {
             $Removed = -not (Test-Path -LiteralPath $script:Folder)
             $Fallback = @(Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-PowerShell/Operational"; Id = 4100; StartTime = $Start } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "Removed the leftover provider folder|couldn't be deleted .*run this script with -Remove again later" })
-            Add-OZOFinding ("Second -Remove with the folder left over: deleted " + $Removed + "; matching messages in the PowerShell log " + $Fallback.Count)
+            # The provider is gone, so the "couldn't be deleted" warning goes to the PowerShell log as event 4100 (Write-OZOProvider's fallback)
+            $StillWarned = @($Fallback | Where-Object { $_.Message -match "couldn't be deleted .*run this script with -Remove again later" }).Count -gt 0
+            Add-OZOFinding ("Second -Remove with the folder left over: deleted " + $Removed + "; matching messages in the PowerShell log " + $Fallback.Count + "; 'couldn't be deleted' warning " + $StillWarned)
+            ($Removed -or $StillWarned) | Should -BeTrue -Because "a second -Remove deletes the leftover folder, or warns that it couldn't (D14)"
         } Else {
-            Add-OZOFinding "Second -Remove: the first had deleted the folder, so nothing to remove."
+            # The provider is gone, so the "nothing to remove" message goes to the PowerShell log as event 4100 (Write-OZOProvider's fallback); no events at all is an error, which leaves the count at 0
+            $Nothing = @(Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-PowerShell/Operational"; Id = 4100; StartTime = $Start } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "Provider is not installed; nothing to remove\." })
+            Add-OZOFinding ("Second -Remove: the first had deleted the folder, so nothing to remove; matching messages in the PowerShell log " + $Nothing.Count)
+            $Nothing.Count | Should -BeGreaterThan 0 -Because "a second -Remove with nothing left logs that there is nothing to remove"
         }
     }
 }

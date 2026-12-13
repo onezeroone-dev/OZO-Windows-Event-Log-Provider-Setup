@@ -99,6 +99,8 @@ Describe "ozo-windows-event-log-provider-setup.ps1 on a fake machine" {
             [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($global:OZOFake.Dll)) | Should -BeExactly $script:Payload.dllx64Base64
             ($global:OZOFake.RegisteredManifest -replace "`r`n", "`n").TrimEnd() | Should -BeExactly ($script:Payload.manifestXML -replace "`r`n", "`n").TrimEnd()
             (Get-OZOEventText) -join "`n" | Should -Match "Thank you for installing"
+            # A channel that wevtutil im has just created starts disabled; that isn't an operator's doing, so a fresh install gives no disabled-channel warning
+            (Get-OZOEventText) -join "`n" | Should -Not -Match "was disabled"
             @(Get-ChildItem -LiteralPath $global:OZOFake.Folder -Force).Count | Should -Be 2 -Because "no .new or .old files are left behind"
             $script:Threw | Should -BeNullOrEmpty
             $script:ExitCode | Should -Be 0

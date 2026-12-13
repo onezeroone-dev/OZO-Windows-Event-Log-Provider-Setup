@@ -15,8 +15,9 @@ only what's specific to this script.
   `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-UnitTests.ps1`
   From Claude Code's tools, start 5.1 through Bash with
   `env -u PSModulePath powershell.exe ...` (see the pitfalls file, "Running
-  Windows PowerShell 5.1 alongside PowerShell 7"). 222 tests, about 80
-  seconds; all passed 2026-12-12 (after D15) on 5.1.26100 with Pester 6.2.0. **Verified**
+  Windows PowerShell 5.1 alongside PowerShell 7"). 223 tests, about 80 to
+  100 seconds; all passed 2026-12-12 (test-only cycle after 1.1.0, Contesta's
+  run) on 5.1.26100 with Pester 6.2.0. **Verified**
 - **Old-code check:** `.\Tests\Invoke-UnitTests.ps1 -ScriptPath <copy of
   another version>` runs only the whole-script and exit-code tests against
   that copy. Against v1.0.1 (`git show 11d48c8:ozo-windows-event-log-provider-setup.ps1`,
@@ -29,6 +30,15 @@ only what's specific to this script.
   runner refuses any other machine and the human's workstation. They also
   write a findings file answering D7's two lab questions (does the Event Log
   service keep the DLL mapped; what `wevtutil um` leaves in the registry).
+  **Before a run, on the lab client:** move the `OZOLogger` folder out of
+  `C:\Program Files\WindowsPowerShell\Modules`; if it's left there, I9 fails,
+  because I9 counts only an OZOLogger 1.2.1 that this run installed (or a
+  Gallery or NuGet warning from this run). To exercise the NuGet path too,
+  also move the all-users NuGet provider aside
+  (`C:\Program Files\PackageManagement\ProviderAssemblies\nuget`; and the
+  running account's `%LOCALAPPDATA%\PackageManagement\ProviderAssemblies\nuget`
+  if present, since `Get-PackageProvider -ListAvailable` may also find that
+  one: **Inferred**).
   Last run: 13 of 13 passed on the AD lab client, 2026-12-12 (run 3,
   `reviews/integration-run-3-2026-12-12.md`; run 2 is its own file).
 - **Version bump at release:** `Tests/Unit/File.Tests.ps1` asserts the exact

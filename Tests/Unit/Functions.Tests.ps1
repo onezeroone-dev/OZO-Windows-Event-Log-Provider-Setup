@@ -297,7 +297,8 @@ Describe "Install-OZONuGetProvider (SF9)" {
         New-OZOFakeMachine
         . $script:OZOMocks
     }
-    It "does nothing when NuGet <Version> is installed" -ForEach @(@{ Version = "2.8.5.201" }, @{ Version = "2.8.5.208" }, @{ Version = "3.0.0.1" }) {
+    # 10.0.0.0 sorts before 2.8.5.201 as text, so it fails if the versions are ever compared as strings instead of as [Version] (mutant MO)
+    It "does nothing when NuGet <Version> is installed" -ForEach @(@{ Version = "2.8.5.201" }, @{ Version = "2.8.5.208" }, @{ Version = "3.0.0.1" }, @{ Version = "10.0.0.0" }) {
         $global:OZOFake.NuGetVersion = $Version
         Install-OZONuGetProvider -MinimumVersion "2.8.5.201"
         $global:OZOFake.ProviderInstalls.Count | Should -Be 0

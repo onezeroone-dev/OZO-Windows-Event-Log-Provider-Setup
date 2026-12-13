@@ -5,12 +5,13 @@ Last handoff: 2026-12-12
 **Version 1.1.0 is released and on the PowerShell Gallery** (2026-12-12),
 signed and verified against the tag
 (https://github.com/onezeroone-dev/OZO-Windows-Event-Log-Provider-Setup/releases/tag/v1.1.0).
-All milestones in PLAN.md are done. Before the merge: integration run 3 on
-the AD lab client passed 13 of 13
-([reviews/integration-run-3-2026-12-12.md](reviews/integration-run-3-2026-12-12.md)),
-and Contesta's audit was green and sound (222 unit tests passed, 0 failed on
-Windows PowerShell 5.1; PSScriptAnalyzer 0 findings on 5.1 and 7; 18 of 19
-mutants killed, IDs in LOG.md). The AD lab VMs are Off.
+All milestones in PLAN.md are done. After the release, a **test-only cycle**
+on `development` closed Contesta's low test gaps: mutant MO is now killed,
+T1 checks for no "was disabled" warning, and I9 and I11 assert more. Contesta's
+official run: **green and sound**, 223 unit tests passed, 0 failed on Windows
+PowerShell 5.1; PSScriptAnalyzer 0 findings on 5.1 and 7 (details and mutant
+IDs in LOG.md). The script didn't change, so no release is needed; the test
+changes ship with the next merge. The AD lab VMs are Off.
 
 ## Blocker
 
@@ -18,26 +19,22 @@ None.
 
 ## Next steps
 
-1. **Ask the human** whether to do a small test-only cycle now (step 2) or
-   move to the next OZO Systems Automation script (its global STATUS, next
-   step 1). Test-only changes need no new release.
-2. **Test gaps, for Pshelly** (Contesta's findings, all low):
-   - Mutant MO survived: add `@{ Version = "10.0.0.0" }` to the
-     "does nothing when NuGet ... is installed" cases in the
-     `Install-OZONuGetProvider (SF9)` Describe, `Tests/Unit/Functions.Tests.ps1`
-     (catches a text comparison of versions in `Install-OZONuGetProvider`).
-   - I11 (`Tests/Integration/Provider.Integration.Tests.ps1`, around line
-     200) only asserts exit 0; assert that the leftover folder was deleted
-     (or the "couldn't be deleted" fallback logged).
-   - I9's `$Installed` (around line 165) isn't limited to this run; check
-     the 1.2.1 folder's `CreationTime` against `$script:RunStart` or match
-     the install event.
-   - Optional: T1 asserts no "was disabled" warning on install.
-   Then Contesta runs the unit suite (command in KNOWLEDGE.md). The
-   integration changes need a lab run only when the human asks.
+1. **Nothing is due in this repo.** Work moves to the next OZO Systems
+   Automation Windows script (global STATUS, next step 1); ask the human
+   which.
+2. **When the human asks for a lab run** (or before the next release), run
+   the integration suite on the AD lab client to exercise the new I9 and I11
+   assertions. Follow the precondition in KNOWLEDGE.md first (move OZOLogger
+   aside, and the NuGet provider to exercise that path), or I9 fails. Also
+   settle KNOWLEDGE.md's Inferred note on the per-user NuGet copy.
 
 ## Done but unverified
 
+- I9 (requires this run's install event), I11 (leftover deleted or the
+  fallback warning logged; the nothing-to-remove branch asserts its 4100
+  event) and the runner's precondition help: parse and lint clean and read by
+  Contesta, but **never run**. I11's nothing-to-remove branch has never been
+  taken on the lab.
 - The 32-bit relaunch's exit 3010 is tested with mocks only.
 - PaulBlart's question whether Event Viewer's User field reliably records
   the writing account (GUIDE.md could then say so). Not blocking.
@@ -52,9 +49,11 @@ None.
 - The script's `:699` says "it will be deleted by a later run" while `:685`
   and `:1308` say "a later run will try again" (Commela, minor).
 - README "Running the tests": the integration line could use the full
-  `powershell.exe -NoProfile -ExecutionPolicy Bypass -File` form and say it
-  needs Windows PowerShell 5.1 and a matching `-LabComputerName` (Commela,
-  minor; the text isn't wrong).
+  `powershell.exe -NoProfile -ExecutionPolicy Bypass -File` form, say it
+  needs Windows PowerShell 5.1 and a matching `-LabComputerName`, and mention
+  the OZOLogger precondition (Commela, minor; the text isn't wrong).
+- The fake `Get-PackageProvider` returns `Version` as a string, the real one
+  a FourPartVersion; the script handles both (Contesta, note only).
 
 ## Open questions
 

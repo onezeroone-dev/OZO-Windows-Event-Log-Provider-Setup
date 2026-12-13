@@ -2,6 +2,22 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-12 (consultant: test-only cycle after 1.1.0, Contesta's audit)
+
+- Agents: consultant (orchestrator-77; coordination, briefings, handoff), Pshelly (two jobs, entry below), Contesta (official run and audit).
+- The human chose the test-only cycle before the next Windows script. No release: the script is unchanged.
+- Contesta's official unit run (Git Bash, repo root: `env -u PSModulePath powershell.exe -NoProfile -ExecutionPolicy Bypass -File Tests/Invoke-UnitTests.ps1`; Windows PowerShell 5.1.26100.9818, Pester 6.2.0): **223 passed, 0 failed, exit 0** (79.6 s); PSScriptAnalyzer 1.25.0: 0 findings on 5.1 and 7.6.11. Verdict: **green and sound**.
+- Mutants (scratch copies, whole suite): **MO** (NuGet version compared as text, script line 1369) now **killed** by the 10.0.0.0 case alone (222/1). **MR** (`-WarnIfDisabled` on the install/update path, line 979) **killed** by T1, T12e and M14 (220/3).
+- Contesta read I9 and I11 (not run): the event strings match the script exactly (lines 1508, 1064, 1590); I9's precondition is acceptable. Her follow-ups (precondition documented, count 223, I11 `Else` assertion) were done by Pshelly after her run; they touch only the integration file, runner help and docs.
+
+## 2026-12-12 (Pshelly: test-only cycle, Contesta's low gaps)
+
+- Agents: Pshelly. Only `Tests/` changed; the script is untouched; nothing committed; lab VMs not used.
+- Unit: SF9 "does nothing when NuGet ... is installed" gains `10.0.0.0` (kills MO); T1 asserts no "was disabled" warning on a fresh install. Proven in scratch repo copies outside the repo: MO (`[String]` comparison) fails only the new 10.0.0.0 case; MR (`-WarnIfDisabled` on the install/update path) now fails T1 too (with T12e, M14). `-ScriptPath <MO copy>` runs only Script and ExitCode tests, so it can't show the Functions case (94 passed there).
+- Integration (**not run**; parses, PSScriptAnalyzer 0 on 5.1 and 7): I9's "installed" now needs the manifest **and** this run's "Installed OZOLogger 1.2.1 for all users" event, and records the folder's CreationTime; a 1.2.1 not moved aside before the run fails unless the run warned. I11 asserts the leftover folder was deleted or the "couldn't be deleted" 4100 fallback was logged. Findings are written before the assertions.
+- Unit suite on 5.1.26100: 223 passed, 0 failed, exit 0 (was 222). Not audited by Contesta.
+- After Contesta's audit (green and sound): I11's nothing-to-remove branch now asserts this run's 4100 "Provider is not installed; nothing to remove." event (not run); I9's precondition (move OZOLogger, and optionally the NuGet provider, aside) is in KNOWLEDGE.md and the `Invoke-IntegrationTests.ps1` help; KNOWLEDGE.md count 223. Unit files untouched, so no rerun.
+
 ## 2026-12-12 (consultant: integration run 3, audit, release 1.1.0)
 
 - Agents: consultant (orchestrator-77; coordination, version bump, merge-release, Gallery verification), Pshelly (integration run 3 on the AD lab, 13/13, F1/F2 proven), Contesta (audit, above), Commela (README credit for Contesta).
