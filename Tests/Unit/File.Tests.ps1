@@ -92,8 +92,8 @@ Describe "Script file" {
         @($script:Ast.ParamBlock.Parameters).Count | Should -Be 1
         $script:Ast.ParamBlock.Attributes[0].Extent.Text | Should -Match 'SupportsShouldProcess = \$true'
     }
-    It "still has version 1.0.1 in PSScriptInfo; the version is decided at release" {
-        $script:Text | Should -Match '(?m)^    \.VERSION 1\.0\.1\r?$'
+    It "has version 1.1.0 in PSScriptInfo" {
+        $script:Text | Should -Match '(?m)^    \.VERSION 1\.1\.0\r?$'
     }
 }
 

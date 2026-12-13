@@ -3,7 +3,7 @@
 #Requires -PSEdition Desktop
 
 <#PSScriptInfo
-    .VERSION 1.0.1
+    .VERSION 1.1.0
     .GUID 0e6ba28d-02be-4527-9412-bc0547b1a2be
     .AUTHOR Andy Lievertz <alievertz@onezeroone.dev>
     .COMPANYNAME One Zero One
