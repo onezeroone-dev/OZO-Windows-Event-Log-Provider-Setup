@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-12 (consultant: integration run 3, audit, release 1.1.0)
+
+- Agents: Pshelly (integration run 3 on the AD lab, 13/13, F1/F2 proven), Contesta (audit, above), Commela (README credit for Contesta).
+- Version bumped to 1.1.0 in PSScriptInfo and in File.Tests.ps1; the consultant's unit run after the bump: 222 passed, 0 failed.
+- Squash-merged PR #3 into `main` as `8b49fb7`; released **v1.1.0** (immutable), https://github.com/onezeroone-dev/OZO-Windows-Event-Log-Provider-Setup/releases/tag/v1.1.0. `development` rebuilt from `main`.
+
 ## 2026-12-12 (Contesta: official run and test audit for 1.1.0)
 
 - Agents: Contesta. Official unit run at `d192c68` (script SHA256 `69F658BC...`), from Git Bash in the repo: `env -u PSModulePath powershell.exe -NoProfile -ExecutionPolicy Bypass -File Tests/Invoke-UnitTests.ps1`, Windows 11 10.0.26300, Windows PowerShell 5.1.26100.9818, Pester 6.2.0: **222 passed, 0 failed, 0 skipped, 0 not run, exit 0** (83.6 s). Four more unmutated runs of a scratch copy, three of them in parallel, also passed 222/0. PSScriptAnalyzer 1.25.0 per KNOWLEDGE.md: 0 findings on 5.1 and on 7.6.11.
