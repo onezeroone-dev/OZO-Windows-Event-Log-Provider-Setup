@@ -44,3 +44,4 @@ list, so keep it accurate and don't remove past contributors.
 - Linny: event log behaviour checks (DLL locking, removal, channel size, bitness)
 - Commela: comments and documentation (M3)
 - Lawra: licensing and compliance review (SECURITY.md, licence, credits, CRA note)
+- Contesta: test audit, mutation testing and the official test runs (1.1.0)

@@ -29,7 +29,8 @@ only what's specific to this script.
   runner refuses any other machine and the human's workstation. They also
   write a findings file answering D7's two lab questions (does the Event Log
   service keep the DLL mapped; what `wevtutil um` leaves in the registry).
-  **Not run yet.**
+  Last run: 13 of 13 passed on the AD lab client, 2026-12-12 (run 3,
+  `reviews/integration-run-3-2026-12-12.md`; run 2 is its own file).
 - **Lint:** PSScriptAnalyzer 1.25.0 with `PSScriptAnalyzerSettings.psd1`
   (Error and Warning), leaving out `Tests\Repro`, which is archived review
   evidence against v1.0.1:

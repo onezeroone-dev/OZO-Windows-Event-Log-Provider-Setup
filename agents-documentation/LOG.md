@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-12 (Contesta: official run and test audit for 1.1.0)
+
+- Agents: Contesta. Official unit run at `d192c68` (script SHA256 `69F658BC...`), from Git Bash in the repo: `env -u PSModulePath powershell.exe -NoProfile -ExecutionPolicy Bypass -File Tests/Invoke-UnitTests.ps1`, Windows 11 10.0.26300, Windows PowerShell 5.1.26100.9818, Pester 6.2.0: **222 passed, 0 failed, 0 skipped, 0 not run, exit 0** (83.6 s). Four more unmutated runs of a scratch copy, three of them in parallel, also passed 222/0. PSScriptAnalyzer 1.25.0 per KNOWLEDGE.md: 0 findings on 5.1 and on 7.6.11.
+- Verdict: green and sound. The N1 tests (E11, M8, and the Functions tests) use a Valid, timestamped Sectigo signature with only the bytes changed, so the hash check is what fails. Integration file F1/F2 match run 3's evidence (not run by Contesta).
+- Mutants (each in a scratch copy, whole suite in a child process; the working tree wasn't touched): MA hash check off: killed (E11, M8, M9 and 4 more). MB signature check off: killed (M5, M7, E9 and 5 more). MC disabled-channel warning before `sl`: killed (C3b, C3c). MD `Get-FileHash` back in `Get-OZOFileSha256`: killed (E12 by a real `-File -WhatIf` run, plus static and function tests). ME no `.old` clearing on the already-current path: killed (T12d). MF warning instead of quiet skip for a file still in use: killed (T12d). MG no retry: killed (T5c, T5d, T6c, T6d). MH retry without the wait: killed (T5c, T5d, T6c). MI NuGet failure exits 0: killed (M14, M14b, E13). MJ second `-Remove` ignores the leftover folder: killed (T6b, T6c, T6d, T6g, E15). MK `Remove-OZOProviderFolder` ignores `-WhatIf`: killed (W3b, static). ML reparse check off: killed (T6e, T6f, T6g). MM unreadable attributes fail open: killed (T6h). MN parent folder not checked: killed (T6f). MP NuGet install ignores `-WhatIf`: killed (function and static tests). MQ missing pinned file not reported: killed (one function test). MR disabled-channel warning on the install/update path: killed (T12e, M14, both incidentally). MS junction returns Done: killed (T6g). **MO NuGet version compared as text, not `[Version]`: survived** (low).
+- Gaps, none release-blocking (for Pshelly): MO, a NuGet version such as `10.0.0.0` that would compare wrongly as text; I11 asserts only exit 0, although its name says the leftover folder is deleted; I9's "installed" flag isn't limited to this run (it relies on OZOLogger having been moved aside first). KNOWLEDGE.md still says the integration tests haven't been run.
+
 ## 2026-12-12 (consultant, takeover and D13-D15)
 
 - Agents: consultant, Pshelly (four jobs), Commela (three passes), PaulBlart,
