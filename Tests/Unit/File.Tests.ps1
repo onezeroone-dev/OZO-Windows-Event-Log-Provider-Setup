@@ -159,14 +159,14 @@ Describe "Structure: every change is behind ShouldProcess (MF3), and the tests c
         @($script:Ast.FindAll({ Param ($Node) $Node -is [System.Management.Automation.Language.VariableExpressionAst] -and $Node.VariablePath.IsGlobal }, $true)).Count | Should -Be 0
     }
     It "calls only commands that are harmless, its own functions, or faked in both the mocks and the child-process stubs" {
-        $Harmless = @("ForEach-Object", "Where-Object", "Select-Object", "Sort-Object", "Join-Path", "Split-Path", "Test-Path", "Get-Item", "Get-ChildItem", "Get-Content", "Write-Verbose", "Write-Warning", "Set-StrictMode", "New-Object", "Get-FileHash", "Import-PowerShellDataFile", "Remove-Item", "New-Item")
-        $Faked = @("Get-CimInstance", "Get-WinEvent", "New-WinEvent", "Get-Module", "Save-Module", "Get-AuthenticodeSignature")
+        $Harmless = @("ForEach-Object", "Where-Object", "Select-Object", "Sort-Object", "Join-Path", "Split-Path", "Test-Path", "Get-Item", "Get-ChildItem", "Get-Content", "Write-Verbose", "Write-Warning", "Set-StrictMode", "New-Object", "Import-PowerShellDataFile", "Remove-Item", "New-Item", "Start-Sleep")
+        $Faked = @("Get-CimInstance", "Get-WinEvent", "New-WinEvent", "Get-Module", "Save-Module", "Get-AuthenticodeSignature", "Get-PackageProvider", "Install-PackageProvider")
         $External = @($script:Commands | ForEach-Object { $_.GetCommandName() } | Where-Object { $null -ne $_ -and $script:FunctionNames -notcontains $_ } | Sort-Object -Unique)
         @($External | Where-Object { $Harmless -notcontains $_ -and $Faked -notcontains $_ }) | Should -BeNullOrEmpty
         # Every faked command, and every wrapper of a change, has a mock and a child-process stub
         $Support = [System.IO.File]::ReadAllText((Join-Path -Path $PSScriptRoot -ChildPath "..\Support\OZOTestSupport.ps1"))
         $Stubs = [System.IO.File]::ReadAllText((Join-Path -Path $PSScriptRoot -ChildPath "ExitCode.Tests.ps1"))
-        ForEach ($Name in ($Faked + @("Invoke-OZOWevtutil", "Write-OZOProviderFile", "Move-OZOItem", "Remove-OZOItem", "New-OZOFolder", "Get-OZOProgramFilesPath", "Get-OZOWevtutilPath"))) {
+        ForEach ($Name in ($Faked + @("Invoke-OZOWevtutil", "Write-OZOProviderFile", "Move-OZOItem", "Remove-OZOItem", "New-OZOFolder", "Get-OZOProgramFilesPath", "Get-OZOWevtutilPath", "Wait-OZOFileRelease"))) {
             $Support | Should -Match ("(?m)^    Mock " + [Regex]::Escape($Name) + " \{") -Because ($Name + " needs a mock")
             $Stubs | Should -Match ("(?m)^Function " + [Regex]::Escape($Name) + " \{") -Because ($Name + " needs a child-process stub")
         }
@@ -219,5 +219,18 @@ Describe "Structure: every change is behind ShouldProcess (MF3), and the tests c
         $Function = @($script:Functions | Where-Object { $_.Name -eq "Install-OZOLoggerModule" })[0]
         $Function.Body.Extent.Text.IndexOf('$PSCmdlet.ShouldProcess(') | Should -BeLessThan $Function.Body.Extent.Text.IndexOf('Save-Module')
         $Function.Body.Extent.Text.IndexOf('$PSCmdlet.ShouldProcess(') | Should -BeGreaterThan 0
+    }
+    It "installs the NuGet provider only in Install-OZONuGetProvider, behind ShouldProcess, for all users, and before Save-Module (SF9)" {
+        $Installs = @($script:Commands | Where-Object { $_.GetCommandName() -eq "Install-PackageProvider" })
+        $Installs.Count | Should -Be 1
+        Get-OZOEnclosingFunction -Node $Installs[0] | Should -Be "Install-OZONuGetProvider"
+        Test-OZOInsideShouldProcess -Node $Installs[0] | Should -BeTrue
+        $Installs[0].Extent.Text | Should -Match '-Name "NuGet" -MinimumVersion \$MinimumVersion -Force -Scope "AllUsers"'
+        $Function = @($script:Functions | Where-Object { $_.Name -eq "Install-OZOLoggerModule" })[0]
+        $Function.Body.Extent.Text.IndexOf('Install-OZONuGetProvider') | Should -BeGreaterThan $Function.Body.Extent.Text.IndexOf('$PSCmdlet.ShouldProcess(')
+        $Function.Body.Extent.Text.IndexOf('Install-OZONuGetProvider') | Should -BeLessThan $Function.Body.Extent.Text.IndexOf('Save-Module -Name')
+    }
+    It "doesn't call Get-FileHash, which returns nothing under powershell.exe -File -WhatIf on 5.1 (I5)" {
+        @($script:Commands | Where-Object { $_.GetCommandName() -eq "Get-FileHash" }).Count | Should -Be 0
     }
 }

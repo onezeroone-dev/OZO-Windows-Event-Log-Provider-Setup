@@ -141,6 +141,9 @@ Function New-OZOFakeMachine {
         BadSignature         = @()
         Saves                = [System.Collections.Generic.List[Object]]::new()
         ModuleCommands       = [System.Collections.Generic.List[String]]::new()
+        NuGetVersion         = "2.8.5.208"
+        NuGetInstallFails    = $false
+        ProviderInstalls     = [System.Collections.Generic.List[Object]]::new()
     }
 }
 
@@ -277,7 +280,8 @@ $script:OZOMocks = {
     Mock Invoke-OZOProcess { throw "Test guard: Invoke-OZOProcess called without a test's own mock." }
     Mock New-WinEvent {
         If ($ProviderName -eq "One Zero One" -and -not $global:OZOFake.Registered) { throw [System.ArgumentException]::new("Fake: provider not registered.") }
-        $global:OZOFake.Events.Add([PSCustomObject]@{ Provider = $ProviderName; Id = $Id; Payload = ($Payload -join " | ") })
+        # ChannelEnabled records whether the channel was enabled when the event was written: a disabled channel drops events without an error (I6)
+        $global:OZOFake.Events.Add([PSCustomObject]@{ Provider = $ProviderName; Id = $Id; Payload = ($Payload -join " | "); ChannelEnabled = [Boolean]$global:OZOFake.ChannelEnabled })
     }
     Mock Get-OZOProgramFilesPath { $global:OZOFake.ProgramFiles }
     Mock Get-OZOWevtutilPath { Join-Path -Path $global:OZOFake.ProgramFiles -ChildPath "fake-wevtutil.exe" }
@@ -333,6 +337,15 @@ $script:OZOMocks = {
         New-OZOFakeSavedModule -Path $Path -Name $Name -Version ([String]$RequiredVersion)
     }
     Mock Get-AuthenticodeSignature { New-OZOFakeSignature -Path ([String]$LiteralPath) }
+    Mock Get-PackageProvider {
+        If ($null -ne $global:OZOFake.NuGetVersion -and @($Name) -contains "NuGet") { return [PSCustomObject]@{ Name = "NuGet"; Version = $global:OZOFake.NuGetVersion } }
+    }
+    Mock Install-PackageProvider {
+        $global:OZOFake.ProviderInstalls.Add([PSCustomObject]@{ Name = (@($Name) -join ","); MinimumVersion = [String]$MinimumVersion; Force = [Boolean]$Force; Scope = [String]$Scope })
+        If ($global:OZOFake.NuGetInstallFails) { throw [System.Exception]::new("Fake: unable to download the NuGet provider.") }
+        $global:OZOFake.NuGetVersion = "2.8.5.208"
+    }
+    Mock Wait-OZOFileRelease { $global:OZOFake.Calls.Add("Wait " + $Seconds) }
     Mock Update-Module { $global:OZOFake.ModuleCommands.Add("Update-Module " + $Name) }
     Mock Install-Module { $global:OZOFake.ModuleCommands.Add("Install-Module " + $Name) }
 }

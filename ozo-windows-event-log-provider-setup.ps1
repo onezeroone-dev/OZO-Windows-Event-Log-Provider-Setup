@@ -23,15 +23,15 @@
     .SYNOPSIS
     Installs, updates or removes the One Zero One Windows event log provider.
     .DESCRIPTION
-    The ozo-windows-event-log-provider-setup script installs the "One Zero One" Windows event log provider, which the OZOLogger module and other One Zero One scripts write to. It writes a message DLL and an instrumentation manifest, both embedded in the script, to the One Zero One\OZO-Windows-Event-Log-Provider folder in Program Files, registers them with wevtutil, and enables the One Zero One/Operational log with a maximum size of at least 20 MB. It then makes sure that version 1.2.1 of the OZOLogger module is installed for all users; when it isn't, the script downloads it from the PowerShell Gallery and checks its signatures before installing it.
+    The ozo-windows-event-log-provider-setup script installs the "One Zero One" Windows event log provider, which the OZOLogger module and other One Zero One scripts write to. It writes a message DLL and an instrumentation manifest, both embedded in the script, to the One Zero One\OZO-Windows-Event-Log-Provider folder in Program Files, registers them with wevtutil, and enables the One Zero One/Operational log with a maximum size of at least 20 MB. It then makes sure that version 1.2.1 of the OZOLogger module is installed for all users; when it isn't, the script downloads it from the PowerShell Gallery and checks its signatures before installing it. PowerShellGet needs the NuGet package provider for that download, so the script installs the provider for all users when it's missing. PowerShell downloads the provider from Microsoft over HTTPS, as it does the first time Install-Module is used on a computer; unlike OZOLogger, the provider's signature and hash aren't checked.
 
-    The script can run again at any time. When the installed files differ from the ones in the script, it updates them, and keeps a larger log size that an administrator set. When they're current, it changes nothing, except to enable the log if it was disabled and to grow it to 20 MB if it's smaller.
+    The script can run again at any time. When the installed files differ from the ones in the script, it updates them, and keeps a larger log size that an administrator set. When they're current, it changes nothing, except to enable the log if it was disabled, to grow it to 20 MB if it's smaller, and to delete old copies of the files that an earlier update couldn't delete.
 
     With the Remove parameter, the script unregisters the provider and deletes its files instead. It leaves the log's events and the OZOLogger module in place.
 
     The script runs only in an elevated Windows PowerShell 5.1 session; PowerShell 7 refuses to run it. Started from 32-bit Windows PowerShell on 64-bit Windows, it runs itself again in 64-bit Windows PowerShell and exits with that run's exit code.
     .PARAMETER Remove
-    Unregisters the One Zero One provider and deletes its DLL, its manifest and its folder in Program Files. The log's events and the OZOLogger module are left in place. On a computer without the provider, the script reports that there is nothing to remove and exits with 0.
+    Unregisters the One Zero One provider and deletes its DLL, its manifest and its folder in Program Files. The log's events and the OZOLogger module are left in place. On a computer without the provider, the script reports that there is nothing to remove and exits with 0. If the provider's folder is still there because an earlier run with Remove couldn't delete it, the script deletes the folder instead and exits with 0. If the provider's folder, or the One Zero One folder above it, is a link or junction, or the script can't tell, it deletes neither and logs a warning; it still exits with 0.
     .PARAMETER WhatIf
     Shows what would happen if the script runs. The script doesn't change the computer, but it still reads the provider's state and logs its messages.
     .PARAMETER Confirm
@@ -50,7 +50,7 @@
     .OUTPUTS
     None. The script doesn't write objects to the pipeline. It writes its messages to the One Zero One log, or to the Microsoft-Windows-PowerShell/Operational log while the provider isn't registered, and to the verbose stream.
 
-    The exit code is 0 on success, including when there is nothing to remove, when the PowerShell Gallery can't be reached to download OZOLogger, and with the WhatIf parameter. It is 1 when the script fails: for example, when wevtutil reports an error, when the processor isn't x86 or x64, or when OZOLogger fails its signature or version check or can't be installed. The script never needs a restart, so it doesn't return 3010, the One Zero One exit code for "restart needed".
+    The exit code is 0 on success, including when there is nothing to remove, when the PowerShell Gallery can't be reached to download OZOLogger, and with the WhatIf parameter. It is 1 when the script fails: for example, when wevtutil reports an error, when the processor isn't x86 or x64, when OZOLogger fails its signature or version check or can't be installed, or when the NuGet package provider that the download needs can't be installed. When OZOLogger is the only problem, the provider is already installed and its log set up, even though the exit code is 1. The script never needs a restart, so it doesn't return 3010, the One Zero One exit code for "restart needed".
     .LINK
     https://github.com/onezeroone-dev/OZO-Windows-Event-Log-Provider-Setup/blob/main/README.md
     .LINK
@@ -63,7 +63,7 @@
 # Parameters
 [CmdletBinding(SupportsShouldProcess = $true)]
 param (
-    [Parameter(HelpMessage='Unregisters the One Zero One provider and deletes its DLL, its manifest and its folder in Program Files. The log''s events and the OZOLogger module are left in place. On a computer without the provider, the script reports that there is nothing to remove and exits with 0.')][Switch]$Remove
+    [Parameter(HelpMessage='Unregisters the One Zero One provider and deletes its DLL, its manifest and its folder in Program Files. The log''s events and the OZOLogger module are left in place. On a computer without the provider, the script reports that there is nothing to remove and exits with 0. If the provider''s folder is still there because an earlier run with Remove couldn''t delete it, the script deletes the folder instead and exits with 0. If the provider''s folder, or the One Zero One folder above it, is a link or junction, or the script can''t tell, it deletes neither and logs a warning; it still exits with 0.')][Switch]$Remove
 )
 # Use strict mode to catch uninitialized variables and missing properties
 Set-StrictMode -Version Latest
@@ -388,6 +388,8 @@ Function Get-OZOProviderConfiguration {
             "OZOLogger.psm1" = "3EA724C7CE3CE770C74A2AF18B56BD3F85194AA46B7998A918A0CF1895A72B79"
         }
         ModuleRoot               = (Join-Path -Path $ProgramFiles -ChildPath "WindowsPowerShell\Modules")
+        # The lowest NuGet package provider version that PowerShellGet accepts for Save-Module
+        NuGetMinimumVersion      = "2.8.5.201"
     }
 }
 
@@ -617,6 +619,23 @@ Function Remove-OZOItem {
     }
 }
 
+# Wait-OZOFileRelease function
+Function Wait-OZOFileRelease {
+    <#
+        .SYNOPSIS
+        Waits for a number of seconds, so that the Event Log service can release a DLL it still maps. Tests mock it, so they don't wait.
+        .PARAMETER Seconds
+        Specifies how long to wait, in seconds.
+    #>
+    # Parameters
+    [CmdletBinding()]
+    Param (
+        [Parameter(Mandatory = $true)][ValidateRange(1, 60)][Int32] $Seconds
+    )
+    # Wait
+    Start-Sleep -Seconds $Seconds
+}
+
 # New-OZOFolder function
 Function New-OZOFolder {
     <#
@@ -646,7 +665,7 @@ Function Clear-OZOProviderLeftover {
         .SYNOPSIS
         Deletes .new and .old files that an earlier, interrupted or locked update left in the provider's folder.
         .DESCRIPTION
-        A file the Event Log service still maps can't be deleted; that is reported in the verbose stream and left for a later run.
+        Runs on every install, update and already-current run. A file the Event Log service still maps can't be deleted; that is reported in the verbose stream and left for a later run, and so is a folder that can't be listed.
         .PARAMETER Configuration
         Specifies the configuration from Get-OZOProviderConfiguration.
     #>
@@ -657,8 +676,18 @@ Function Clear-OZOProviderLeftover {
     )
     # Determine if the provider's folder exists
     If ((Test-Path -LiteralPath $Configuration.FolderPath -PathType Container) -eq $true) {
-        # Folder exists; iterate over the leftovers: ozo-messages.dll.new-<id>, ozo-messages.man.old-<id> and so on
-        ForEach ($Leftover in @(Get-ChildItem -LiteralPath $Configuration.FolderPath -File -Force -ErrorAction Stop | Where-Object { $_.Name -match '^ozo-messages\.(dll|man)\.(new|old)-[0-9a-f]{32}$' })) {
+        # Folder exists; try to list the leftovers: ozo-messages.dll.new-<id>, ozo-messages.man.old-<id> and so on
+        Try {
+            [Object[]] $Leftovers = @(Get-ChildItem -LiteralPath $Configuration.FolderPath -File -Force -ErrorAction Stop | Where-Object { $_.Name -match '^ozo-messages\.(dll|man)\.(new|old)-[0-9a-f]{32}$' })
+            # Success
+        } Catch {
+            # Failure; report it in the verbose stream and leave the leftovers for a later run
+            Write-Verbose -Message ("Unable to list the leftover files in " + $Configuration.FolderPath + "; a later run will try again. " + $_.Exception.Message)
+            # Return
+            return
+        }
+        # Iterate over the leftovers
+        ForEach ($Leftover in $Leftovers) {
             # Determine if the operator wants this change
             If ($PSCmdlet.ShouldProcess($Leftover.FullName, "Delete leftover file")) {
                 # Operator wants the change; try to delete the leftover
@@ -716,7 +745,7 @@ Function Set-OZOProviderChannel {
         .PARAMETER PreviousSetting
         Specifies the channels' settings from Get-OZOChannelSetting, read before an update unregistered them.
         .PARAMETER WarnIfDisabled
-        Logs a warning when a channel was disabled. Use it where the provider was already current, where a disabled channel means someone turned it off.
+        Logs a warning when a channel was disabled, once wevtutil has enabled it, so that the warning isn't lost. Use it where the provider was already current, where a disabled channel means someone turned it off.
     #>
     # Parameters
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = "Medium")]
@@ -748,11 +777,6 @@ Function Set-OZOProviderChannel {
             # Channel is enabled and large enough; go on to the next channel
             Continue
         }
-        # Determine if the channel exists but was disabled, and a warning was asked for
-        If ($Now.Count -eq 1 -and $Now[0].Enabled -eq $false -and $WarnIfDisabled -eq $true) {
-            # Channel was disabled; log a warning
-            Write-OZOProvider -Message ("The channel " + $Channel + " was disabled; enabling it.") -Level "Warning"
-        }
         # Determine if the operator wants this change
         If ($PSCmdlet.ShouldProcess($Channel, ("Enable the channel and set its maximum size to " + $Size + " bytes"))) {
             # Operator wants the change; enable the channel and set its size
@@ -763,7 +787,12 @@ Function Set-OZOProviderChannel {
                 Write-OZOProvider -Message ("wevtutil sl failed with exit code " + $ExitCode + "; the channel " + $Channel + " may not be enabled or the right size.") -Level "Error"
                 return $false
             }
-            # wevtutil succeeded; log the channel's new settings
+            # wevtutil succeeded; determine if the channel existed but was disabled, and a warning was asked for (only now, because a disabled channel drops events without an error)
+            If ($Now.Count -eq 1 -and $Now[0].Enabled -eq $false -and $WarnIfDisabled -eq $true) {
+                # Channel was disabled; log a warning
+                Write-OZOProvider -Message ("The channel " + $Channel + " was disabled, so this script enabled it again.") -Level "Warning"
+            }
+            # Log the channel's new settings
             Write-OZOProvider -Message ("Enabled the channel " + $Channel + " with a maximum size of " + $Size + " bytes.") -Level "Information"
         }
     }
@@ -959,12 +988,96 @@ Function Install-OZOProvider {
             Remove-OZOItem -LiteralPath $Record.Backup -Confirm:$false
             # Success
         } Catch {
-            # Failure; log a warning, since a later run deletes it
-            Write-OZOProvider -Message ("Unable to delete the previous file " + $Record.Backup + " (it may still be in use); a later run will delete it. " + $_.Exception.Message) -Level "Warning"
+            # Failure; log a warning, since the next run deletes it
+            Write-OZOProvider -Message ("Unable to delete the previous file " + $Record.Backup + " because it's still in use, so it was left in place; the next run of this script deletes it. " + $_.Exception.Message) -Level "Warning"
         }
     }
     # Return
     return "Done"
+}
+
+# Remove-OZOProviderFolder function
+Function Remove-OZOProviderFolder {
+    <#
+        .SYNOPSIS
+        Deletes the provider's folder in Program Files, and the One Zero One folder above it when that is empty. Returns Done, Warned (the folder couldn't be deleted, or was left because a link or junction was found) or Skipped (-WhatIf, or declined at -Confirm).
+        .DESCRIPTION
+        If either folder is a link or junction (a reparse point), or its attributes can't be read, the function deletes nothing and logs a warning, because a recursive delete could follow the link and delete files in another folder. The Event Log service can keep the DLL mapped for a few seconds after wevtutil um, so a folder that can't be deleted is tried again once, after 2 seconds; if that fails too, the function logs a warning that tells the operator to run this script with -Remove again later. Other One Zero One software may use the One Zero One folder, so it's deleted only when empty.
+        .PARAMETER Configuration
+        Specifies the configuration from Get-OZOProviderConfiguration.
+        .PARAMETER WarningPrefix
+        Specifies the start of the warning logged when the folder can't be deleted; the folder's path and the advice follow it.
+    #>
+    # Parameters
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = "Medium")]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)][PSCustomObject] $Configuration,
+        [Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][String] $WarningPrefix
+    )
+    # Determine if the operator declines this change
+    If ($PSCmdlet.ShouldProcess($Configuration.FolderPath, "Delete the provider's folder") -eq $false) {
+        # Operator declines (-WhatIf, or no at -Confirm); return Skipped
+        return "Skipped"
+    }
+    # Iterate over the provider's folder and the One Zero One folder above it; a recursive delete could follow a link or junction to somewhere else
+    ForEach ($Path in @($Configuration.FolderPath, (Split-Path -Path $Configuration.FolderPath -Parent))) {
+        # Control variable
+        [Boolean] $IsLink = $false
+        # Determine if the folder exists
+        If ((Test-Path -LiteralPath $Path) -eq $true) {
+            # Folder exists; try to read whether it's a link or junction (a reparse point)
+            Try {
+                $IsLink = (((Get-Item -LiteralPath $Path -Force -ErrorAction Stop).Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+                # Success
+            } Catch {
+                # Failure; treat it as a link or junction, so nothing is deleted
+                Write-Verbose -Message ("Unable to read the attributes of " + $Path + ". " + $_.Exception.Message)
+                $IsLink = $true
+            }
+        }
+        # Determine if the folder is a link or junction
+        If ($IsLink -eq $true) {
+            # Folder is a link or junction; log a warning and delete nothing
+            Write-OZOProvider -Message ($WarningPrefix + " " + $Configuration.FolderPath + " wasn't deleted, because " + $Path + " is a link or junction (or its attributes couldn't be read). Check where it points; if you delete it by hand, delete only the link, not the folder it points to.") -Level "Warning"
+            # Return
+            return "Warned"
+        }
+    }
+    # Control variable
+    [String] $Result = "Done"
+    # Try to delete the provider's folder
+    Try {
+        # Try to delete it now
+        Try {
+            Remove-OZOItem -LiteralPath $Configuration.FolderPath -Confirm:$false
+            # Success
+        } Catch {
+            # Failure; right after um, the Event Log service can keep the DLL mapped for a few seconds, so wait and try once more
+            Write-Verbose -Message ("Unable to delete " + $Configuration.FolderPath + "; trying again in 2 seconds. " + $_.Exception.Message)
+            Wait-OZOFileRelease -Seconds 2
+            Remove-OZOItem -LiteralPath $Configuration.FolderPath -Confirm:$false
+        }
+        # Success
+    } Catch {
+        # Failure; log a warning that a later run with -Remove deletes the folder
+        Write-OZOProvider -Message ($WarningPrefix + " " + $Configuration.FolderPath + " couldn't be deleted (the DLL may still be in use); run this script with -Remove again later. " + $_.Exception.Message) -Level "Warning"
+        $Result = "Warned"
+    }
+    # Determine if the One Zero One folder exists and is now empty; other One Zero One software may use it
+    [String] $Parent = Split-Path -Path $Configuration.FolderPath -Parent
+    If ((Test-Path -LiteralPath $Parent -PathType Container) -eq $true -and @(Get-ChildItem -LiteralPath $Parent -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+        # Folder is empty; try to delete it
+        Try {
+            Remove-OZOItem -LiteralPath $Parent -Confirm:$false
+            # Success
+        } Catch {
+            # Failure; log a warning
+            Write-OZOProvider -Message ("Unable to delete the empty folder " + $Parent + ". " + $_.Exception.Message) -Level "Warning"
+        }
+    }
+    # Return
+    return $Result
 }
 
 # Uninstall-OZOProvider function
@@ -973,7 +1086,7 @@ Function Uninstall-OZOProvider {
         .SYNOPSIS
         Unregisters the provider and deletes its folder in Program Files. Returns Done, Failed or Skipped (-WhatIf, or declined at -Confirm).
         .DESCRIPTION
-        Unregisters with the installed manifest, or with the payload manifest when it's missing. Then deletes the provider's folder, and the One Zero One folder above it when that is empty. A folder that can't be deleted (the Event Log service may still map the DLL) is a warning: the provider itself is gone. The log's events (its .evtx file) are left in place.
+        Unregisters with the installed manifest, or with the payload manifest when it's missing. Then calls Remove-OZOProviderFolder to delete the provider's folder, and the One Zero One folder above it when that is empty. A folder that still can't be deleted after one retry is a warning, since the provider itself is gone. The log's events (its .evtx file) are left in place.
         .PARAMETER Configuration
         Specifies the configuration from Get-OZOProviderConfiguration.
     #>
@@ -1014,28 +1127,49 @@ Function Uninstall-OZOProvider {
         # Return
         return "Failed"
     }
-    # Try to delete the provider's folder
-    Try {
-        Remove-OZOItem -LiteralPath $Configuration.FolderPath -Confirm:$false
-        # Success
-    } Catch {
-        # Failure; log a warning, since the provider itself is gone
-        Write-OZOProvider -Message ("The provider was removed, but its folder " + $Configuration.FolderPath + " couldn't be deleted (the DLL may still be in use); delete it later. " + $_.Exception.Message) -Level "Warning"
-    }
-    # Determine if the One Zero One folder exists and is now empty; other One Zero One software may use it
-    [String] $Parent = Split-Path -Path $Configuration.FolderPath -Parent
-    If ((Test-Path -LiteralPath $Parent -PathType Container) -eq $true -and @(Get-ChildItem -LiteralPath $Parent -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-        # Folder is empty; try to delete it
-        Try {
-            Remove-OZOItem -LiteralPath $Parent -Confirm:$false
-            # Success
-        } Catch {
-            # Failure; log a warning
-            Write-OZOProvider -Message ("Unable to delete the empty folder " + $Parent + ". " + $_.Exception.Message) -Level "Warning"
-        }
-    }
+    # Delete the provider's folder; a failure is a warning, since the provider itself is gone
+    $null = Remove-OZOProviderFolder -Configuration $Configuration -WarningPrefix "The provider was removed, but its folder" -Confirm:$false
     # Return
     return "Done"
+}
+
+# Get-OZOFileSha256 function
+Function Get-OZOFileSha256 {
+    <#
+        .SYNOPSIS
+        Returns a file's SHA256 hash as 64 uppercase hexadecimal digits, the same text as Get-FileHash. Throws when the file can't be read.
+        .DESCRIPTION
+        Hashes with .NET instead of Get-FileHash. In Windows PowerShell 5.1, Get-FileHash is a script function that obeys a global WhatIf preference and then returns nothing, and powershell.exe -File <script> -WhatIf sets one. The file is opened for reading only, and other processes may read it at the same time.
+        .PARAMETER LiteralPath
+        Specifies the full path of the file.
+    #>
+    # Parameters
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)][ValidateScript({ [System.IO.Path]::IsPathRooted($_) })][String] $LiteralPath
+    )
+    # Nothing is open yet
+    $Stream = $null
+    $Sha256 = $null
+    # Try to hash the file
+    Try {
+        $Stream = [System.IO.File]::Open($LiteralPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        $Sha256 = [System.Security.Cryptography.SHA256]::Create()
+        # Return the hash as hexadecimal digits without dashes
+        return ([System.BitConverter]::ToString($Sha256.ComputeHash($Stream)) -replace "-", "")
+    } Finally {
+        # Determine if the hash algorithm was created
+        If ($null -ne $Sha256) {
+            # Algorithm was created; dispose it
+            $Sha256.Dispose()
+        }
+        # Determine if the file was opened
+        If ($null -ne $Stream) {
+            # File was opened; close it
+            $Stream.Dispose()
+        }
+    }
 }
 
 # Test-OZOModuleFile function
@@ -1094,7 +1228,7 @@ Function Test-OZOModuleFile {
             } ElseIf ($CodeExtensions -contains $Item.Extension.ToLowerInvariant()) {
                 # Item is a code file; get its signature, its hash and any pinned entry that matches it
                 $Signature = Get-AuthenticodeSignature -LiteralPath $Item.FullName
-                $Hash      = (Get-FileHash -LiteralPath $Item.FullName -Algorithm SHA256).Hash
+                $Hash      = Get-OZOFileSha256 -LiteralPath $Item.FullName
                 $Pinned    = @($PinnedFile | Where-Object { $_.Name -eq $Item.Name -and $_.Sha256 -eq $Hash })
                 $Signer    = $Signature.SignerCertificate
                 # Determine if the file is validly signed, timestamped and by an allowed certificate
@@ -1216,13 +1350,41 @@ Function Clear-OZOModuleLeftover {
     }
 }
 
+# Install-OZONuGetProvider function
+Function Install-OZONuGetProvider {
+    <#
+        .SYNOPSIS
+        Installs the NuGet package provider for all users when no version of at least MinimumVersion is installed. Throws when the install fails.
+        .DESCRIPTION
+        PowerShellGet needs the NuGet provider to download from the PowerShell Gallery. When it's missing, Save-Module asks to install it even with -Force, and under -NonInteractive that question fails, so the provider is installed here first. Does nothing when a recent enough version is installed. PackageManagement downloads the provider over HTTPS and checks neither a signature nor a hash, so HTTPS is its only protection (D15).
+        .PARAMETER MinimumVersion
+        Specifies the lowest NuGet provider version that PowerShellGet accepts.
+    #>
+    # Parameters
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = "Medium")]
+    Param (
+        [Parameter(Mandatory = $true)][Version] $MinimumVersion
+    )
+    # Determine if a NuGet provider of at least the minimum version is installed; -ListAvailable lists the installed providers without downloading anything
+    If (@(Get-PackageProvider -Name "NuGet" -ListAvailable -ErrorAction SilentlyContinue | Where-Object { [Version]([String]$_.Version) -ge $MinimumVersion }).Count -gt 0) {
+        # Provider is installed; return
+        return
+    }
+    # Determine if the operator wants this change
+    If ($PSCmdlet.ShouldProcess(("NuGet package provider " + $MinimumVersion + " or later"), "Install for all users")) {
+        # Operator wants the change; install the provider without prompting, and log it
+        $null = Install-PackageProvider -Name "NuGet" -MinimumVersion $MinimumVersion -Force -Scope "AllUsers" -Confirm:$false -ErrorAction Stop
+        Write-OZOProvider -Message "Installed the NuGet package provider for all users; PowerShellGet needs it to download from the PowerShell Gallery." -Level "Information"
+    }
+}
+
 # Install-OZOLoggerModule function
 Function Install-OZOLoggerModule {
     <#
         .SYNOPSIS
-        Makes sure the pinned OZOLogger version is installed for all users, checking its signatures and file hashes. Returns Current, Installed, Skipped, Unavailable, VerificationFailed or Failed.
+        Makes sure the pinned OZOLogger version is installed for all users, checking its signatures and file hashes. Returns Current, Installed, Skipped, Unavailable, NuGetUnavailable, VerificationFailed or Failed.
         .DESCRIPTION
-        First deletes the hidden folders an earlier, killed run left. Leaves OZOLogger alone when a newer version is installed for all users (without checking it), or when the pinned version is and its files pass the check. Otherwise saves the pinned version from PSGallery into a hidden folder, checks every file's signature against the publisher's certificate thumbprint, each code file's SHA256 against its pinned hash, and the manifest's version, moves it to a hidden staging folder, checks it again, and only then gives it its version folder name. Never calls Install-Module or Update-Module, so nothing unchecked is installed. Unavailable means the Gallery couldn't be reached; VerificationFailed means a check failed, which may mean tampering.
+        First deletes the hidden folders an earlier, killed run left. Leaves OZOLogger alone when a newer version is installed for all users (without checking it), or when the pinned version is and its files pass the check. Otherwise installs the NuGet package provider for all users if it's missing, then saves the pinned version from PSGallery into a hidden folder, checks every file's signature against the publisher's certificate thumbprint, each code file's SHA256 against its pinned hash, and the manifest's version, moves it to a hidden staging folder, checks it again, and only then gives it its version folder name. Never calls Install-Module or Update-Module, so no unchecked OZOLogger files are installed; the NuGet provider itself is protected only by HTTPS. Unavailable means the Gallery couldn't be reached; NuGetUnavailable means the NuGet provider couldn't be installed; VerificationFailed means a check failed, which may mean tampering.
         .PARAMETER Configuration
         Specifies the configuration from Get-OZOProviderConfiguration.
     #>
@@ -1283,7 +1445,17 @@ Function Install-OZOLoggerModule {
         Try {
             # Add TLS 1.2, which the Gallery needs and older Windows PowerShell 5.1 builds don't offer by default
             [System.Net.ServicePointManager]::SecurityProtocol = $Protocols -bor [System.Net.SecurityProtocolType]::Tls12
-            # Save the module; -Force only installs the NuGet provider and accepts the untrusted-repository notice without prompting, so the script stays non-interactive; Save-Module has no publisher check for -Force to bypass, and every saved file is checked below
+            # Try to make sure the NuGet provider is installed, which Save-Module needs; its own offer to install it prompts even with -Force
+            Try {
+                Install-OZONuGetProvider -MinimumVersion $Configuration.NuGetMinimumVersion -Confirm:$false
+                # Success
+            } Catch {
+                # Failure; log a warning that names the provider and the command that installs it, and leave OZOLogger for a later run
+                Write-OZOProvider -Message ("Unable to install the NuGet package provider, so " + $Label + " wasn't installed; PowerShellGet needs the provider to download it. In an elevated Windows PowerShell, run Install-PackageProvider -Name NuGet -MinimumVersion " + $Configuration.NuGetMinimumVersion + " -Force -Scope AllUsers; then run this script again. " + $_.Exception.Message) -Level "Warning"
+                # Return
+                return "NuGetUnavailable"
+            }
+            # Save the module; -Force accepts the untrusted-repository notice without prompting, so the script stays non-interactive; Save-Module has no publisher check for -Force to bypass, and every saved file is checked below
             Save-Module -Name $Name -RequiredVersion $Version -Repository "PSGallery" -Path $Save -Force -Confirm:$false -ErrorAction Stop
             # Success
         } Catch {
@@ -1406,8 +1578,17 @@ Function Invoke-OZOProviderSetup {
     # Switch on the action to carry it out
     Switch ($Action) {
         "NothingToRemove" {
-            # Action is NothingToRemove; log it
-            Write-OZOProvider -Message "Provider is not installed; nothing to remove." -Level "Information"
+            # Action is NothingToRemove; determine if the provider's folder is still there, left by an earlier -Remove that couldn't delete it
+            If ((Test-Path -LiteralPath $Configuration.FolderPath -PathType Container) -eq $true) {
+                # Folder is still there; delete it, honouring -WhatIf and -Confirm, and log it when it's gone (a failure is a warning)
+                If ((Remove-OZOProviderFolder -Configuration $Configuration -WarningPrefix "The provider isn't registered, but its folder") -eq "Done") {
+                    # Folder is gone; log it
+                    Write-OZOProvider -Message ("Removed the leftover provider folder " + $Configuration.FolderPath + ".") -Level "Information"
+                }
+            } Else {
+                # Folder isn't there either; log that there is nothing to remove
+                Write-OZOProvider -Message "Provider is not installed; nothing to remove." -Level "Information"
+            }
             # Return
             return 0
         }
@@ -1430,6 +1611,8 @@ Function Invoke-OZOProviderSetup {
         "Skip" {
             # Action is Skip; log it
             Write-OZOProvider -Message "Provider exists and the configuration has not changed; skipping." -Level "Information"
+            # Delete the .new and .old files an earlier update couldn't delete; a file still in use is left quietly for a later run
+            Clear-OZOProviderLeftover -Configuration $Configuration
             # Determine if making sure the channel is enabled and at least 20 MB fails; earlier versions left it at 1 MB
             If ((Set-OZOProviderChannel -Configuration $Configuration -WarnIfDisabled) -eq $false) {
                 # Setting up the channel failed; return 1
@@ -1459,9 +1642,9 @@ Function Invoke-OZOProviderSetup {
     }
     # Make sure OZOLogger is installed, now that the provider step succeeded
     [String] $ModuleResult = Install-OZOLoggerModule -Configuration $Configuration
-    # Determine if a check failed (possible tampering) or the install failed on this machine
-    If ($ModuleResult -eq "VerificationFailed" -or $ModuleResult -eq "Failed") {
-        # Check or install failed; return 1
+    # Determine if a check failed (possible tampering), the install failed on this machine, or the NuGet provider couldn't be installed (D14)
+    If ($ModuleResult -eq "VerificationFailed" -or $ModuleResult -eq "Failed" -or $ModuleResult -eq "NuGetUnavailable") {
+        # Check or install failed, or OZOLogger couldn't be downloaded without the NuGet provider; return 1, so deployment tools notice (the event log provider is already set up)
         return 1
     }
     # Return 0; the provider is fine, and an unreachable Gallery was logged as a warning

@@ -201,3 +201,74 @@ From `reviews/security-review-2-2026-12-12.md`.
   public since 2024-12-13, so cropping wouldn't remove it from history.
 - **Revisit if:** the screenshot is retaken anyway (for example to show
   1.1.0's output); then blur the User and Computer rows.
+
+## D13: Lab-run findings (2026-12-12, the human)
+
+From the integration run at the end of `reviews/linny-lab-checks-2026-12-12.md`.
+The human took the consultant's recommendation on all five.
+
+- **Bug 1 (I6): fix.** `Set-OZOProviderChannel` logs "was disabled;
+  enabling it" only after `wevtutil sl /e:true` succeeds, so the warning
+  lands in an enabled channel.
+- **Bug 2 (I5): fix.** `Test-OZOModuleFile` hashes with
+  `[System.Security.Cryptography.SHA256]` instead of `Get-FileHash`, which
+  returns nothing under `-File -WhatIf` on 5.1. A unit test runs the script
+  with `-File -WhatIf` and the OZOLogger fixture installed.
+- **SF9: the script installs the NuGet provider itself** when it's missing
+  (`Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force
+  -Scope AllUsers`), so the OZOLogger install D3 promises works under
+  `-NonInteractive`. A failure there gets its own accurate warning, not
+  "Gallery can't be reached". This is the bootstrap D11 N2 accepted as a
+  residual risk, now done explicitly; PaulBlart confirms before release.
+- **`.old-<id>` leftovers: cleared on every run**, including the "already
+  current" path; files still mapped are skipped quietly. The `.old` warning
+  wording is fixed.
+- **`-Remove` right after `wevtutil um`:** one retry after about 2 seconds,
+  then the existing warning.
+- **Alternatives:** keep warning about NuGet with correct wording, or
+  install it behind an opt-in switch; wording-only for `.old`; no retry.
+- **Why:** each fix makes the script do what its docs already promise,
+  without new switches; defaults and exit codes are unchanged except that
+  `-WhatIf` no longer exits 1 wrongly.
+- **Revisit if:** an operator objects to the machine-wide NuGet provider
+  install; then put it behind a switch.
+
+## D14: NuGet failure exit code; leftover folder after -Remove (2026-12-12, the human)
+
+Follow-ups from Pshelly's D13 work.
+
+- **NuGet provider install fails: exit 1** (with the warning naming the
+  provider and the command to run). Alternative: exit 0, matching an
+  unreachable Gallery, which stays exit 0. Why: deployment tools should
+  notice that OZOLogger wasn't installed. Note: an offline client that
+  already has NuGet still exits 0 (unreachable Gallery), so the two network
+  failures differ by design.
+- **A second `-Remove` deletes a leftover provider folder.** When no provider
+  is registered but its folder is still there (an earlier `-Remove` couldn't
+  delete it), `-Remove` deletes the folder and exits 0; the earlier warning
+  says to run the script with `-Remove` again later. Alternative: reword the
+  warning to say delete it by hand. Why: rerunning is what an operator would
+  try anyway.
+- **Revisit if:** operators report exit 1 from offline clients as noise.
+
+## D15: PaulBlart's third read (2026-12-12, the human)
+
+From `reviews/security-review-3-2026-12-12.md`. Nothing critical, high or
+medium.
+
+- **R1 (Low): accept the NuGet provider bootstrap for 1.1.0, protected by
+  HTTPS only.** PaulBlart withdrew D11 N2's premise: PackageManagement doesn't
+  check a signature on the bootstrap download, and the feed lists no hash.
+  No doc or comment may imply the bootstrap is signature-checked.
+  **Alternatives:** B, pin NuGet 2.8.5.208 by SHA256 and Microsoft signer and
+  place the DLL directly (about 25 lines; ties the script to that exact URL
+  and file); C, drop PowerShellGet and download OZOLogger directly.
+  **Why:** same exposure as any first `Install-Module`; swapping the file needs
+  Microsoft's CDN or a TLS-inspecting proxy the machine already trusts.
+  OZOLogger itself stays signature- and hash-pinned (D11 N1).
+  **Revisit if:** the script is deployed widely as SYSTEM, or for a later
+  release (option B).
+- **R2 (Informational): add the reparse-point check** to
+  `Remove-OZOProviderFolder` (the folder and its parent), as
+  `Clear-OZOModuleLeftover` already does. Defence in depth, no friction.
+- R3, R4: no action.

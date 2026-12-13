@@ -20,6 +20,8 @@ BeforeAll {
     $script:PublisherKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{1A87849A-29DF-464E-8AE9-71D981A0667C}"
     $script:ChannelKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WINEVT\Channels\One Zero One/Operational"
     $script:Findings = $env:OZO_WEL_FINDINGS
+    # The channel keeps its events across -Remove and reinstall, so event searches take only events from this run (or from a later start); the tests run on the lab client, so this time and the events' times come from the same clock
+    $script:RunStart = Get-Date
 
     Function Invoke-OZOReal {
         # Runs the real script with powershell.exe -File; sets $script:Code and $script:Out
@@ -86,10 +88,12 @@ Describe "The real script on the lab client VM" -Tag "Integration" {
         (Get-WinEvent -ListLog $script:Channel).IsEnabled | Should -BeFalse
     }
     It "I6 enables a disabled channel again on the already-current path, with a warning" {
+        $Start = Get-Date
         Invoke-OZOReal
         $script:Code | Should -Be 0
         (Get-WinEvent -ListLog $script:Channel).IsEnabled | Should -BeTrue
-        @(Get-WinEvent -LogName $script:Channel -MaxEvents 30 | Where-Object { $_.Id -eq 1001 -and $_.Message -match "was disabled; enabling it" }).Count | Should -BeGreaterThan 0
+        # Only this run's warning counts, and finding it in the channel shows the channel was enabled when it was written (D13 Bug 1); no events at all is an error, which leaves the count at 0
+        @(Get-WinEvent -FilterHashtable @{ LogName = $script:Channel; Id = 1001; StartTime = $Start } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "was disabled, so this script enabled it again" }).Count | Should -BeGreaterThan 0
     }
     It "I7 updates a changed DLL while the service may map it, keeps a larger size, and records whether the old DLL was left behind" {
         & $script:Wevtutil sl $script:Channel /ms:52428800
@@ -132,10 +136,12 @@ Describe "The real script on the lab client VM" -Tag "Integration" {
     }
     It "I8 from 32-bit Windows PowerShell, relaunches in 64-bit and keeps the files in the native Program Files" {
         If (-not (Test-Path -LiteralPath $script:PowerShell32 -PathType Leaf)) { Set-ItResult -Skipped -Because "no 32-bit Windows PowerShell on this machine" }
+        $Start = Get-Date
         Invoke-OZOReal -PowerShell $script:PowerShell32
         $script:Code | Should -Be 0
         Test-Path -LiteralPath (Join-Path -Path ${env:ProgramFiles(x86)} -ChildPath "One Zero One") | Should -BeFalse
-        @(Get-WinEvent -LogName $script:Channel -MaxEvents 30 | Where-Object { $_.Message -match "relaunching in 64-bit Windows PowerShell" }).Count | Should -BeGreaterThan 0
+        # Only this run's relaunch message counts; no events at all is an error, which leaves the count at 0
+        @(Get-WinEvent -FilterHashtable @{ LogName = $script:Channel; StartTime = $Start } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "relaunching in 64-bit Windows PowerShell" }).Count | Should -BeGreaterThan 0
     }
     It "I8b from 32-bit Windows PowerShell, -Remove and a fresh install both go through the relaunch and register for real in the native paths" {
         If (-not (Test-Path -LiteralPath $script:PowerShell32 -PathType Leaf)) { Set-ItResult -Skipped -Because "no 32-bit Windows PowerShell on this machine" }
@@ -155,20 +161,54 @@ Describe "The real script on the lab client VM" -Tag "Integration" {
         ($Fallback.Count + $Own.Count) | Should -BeGreaterOrEqual 1
         Add-OZOFinding ("32-bit -Remove then install through the relaunch: relaunch messages in the One Zero One log " + $Own.Count + ", in the PowerShell log " + $Fallback.Count + "; the One Zero One log holds " + @(Get-WinEvent -LogName $script:Channel -ErrorAction SilentlyContinue).Count + " events after the reinstall.")
     }
-    It "I9 installed OZOLogger 1.2.1 for all users, or warned that the Gallery couldn't be reached" {
+    It "I9 installed OZOLogger 1.2.1 for all users (and the NuGet provider if it was missing), or warned that the Gallery or the NuGet provider couldn't be reached" {
         $Installed = Test-Path -LiteralPath (Join-Path -Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)) -ChildPath "WindowsPowerShell\Modules\OZOLogger\1.2.1\OZOLogger.psd1")
-        $Warned = @(Get-WinEvent -LogName $script:Channel -MaxEvents 200 | Where-Object { $_.Message -match "Unable to download OZOLogger 1\.2\.1" }).Count -gt 0
-        ($Installed -or $Warned) | Should -BeTrue
-        Add-OZOFinding ("OZOLogger 1.2.1 installed for all users: " + $Installed + "; Gallery warning: " + $Warned)
+        # Only events since the tests started count (the install in I2 wrote them), so a warning from an earlier run can't pass this test; no events at all is an error, which leaves the list empty
+        $Events = @(Get-WinEvent -FilterHashtable @{ LogName = $script:Channel; StartTime = $script:RunStart } -ErrorAction SilentlyContinue)
+        $Warned = @($Events | Where-Object { $_.Message -match "Unable to download OZOLogger 1\.2\.1" }).Count -gt 0
+        $NuGetWarned = @($Events | Where-Object { $_.Message -match "Unable to install the NuGet package provider" }).Count -gt 0
+        $NuGetInstalled = @($Events | Where-Object { $_.Message -match "Installed the NuGet package provider for all users" }).Count -gt 0
+        ($Installed -or $Warned -or $NuGetWarned) | Should -BeTrue
+        Add-OZOFinding ("OZOLogger 1.2.1 installed for all users: " + $Installed + "; Gallery warning: " + $Warned + "; NuGet provider installed by the script: " + $NuGetInstalled + "; NuGet warning: " + $NuGetWarned)
     }
     It "I10 -Remove unregisters, deletes the folder (or warns), and records what stays in the registry and the log file" {
+        $Start = Get-Date
         Invoke-OZOReal -Argument @("-Remove")
         $script:Code | Should -Be 0
         { Get-WinEvent -ListProvider "One Zero One" -ErrorAction Stop } | Should -Throw
+        # Record whether the 2-second retry ran (D13); the provider is gone by then, so the failed deletes (logged by the engine) and the script's warning are 4100 events in the PowerShell log, matched by their text
+        $Failures = @(Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-PowerShell/Operational"; Id = 4100; StartTime = $Start } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "RemoveFileSystemItem" } | Sort-Object -Property TimeCreated)
+        $Warnings = @(Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-PowerShell/Operational"; Id = 4100; StartTime = $Start } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "couldn't be deleted .*run this script with -Remove again later" })
+        # The engine logs each failed delete more than once, so failures less than a second apart count as one attempt
+        $Attempts = 0
+        $Previous = $null
+        ForEach ($Failure in $Failures) {
+            # Determine if this failure is more than a second after the one before; then it's a new attempt
+            If ($null -eq $Previous -or ($Failure.TimeCreated - $Previous).TotalSeconds -gt 1) {
+                $Attempts++
+            }
+            $Previous = $Failure.TimeCreated
+        }
+        # Determine if any delete failed; then record the seconds from the first failure to the last
+        $Span = "n/a"
+        If ($Failures.Count -gt 0) {
+            $Span = (($Failures[-1].TimeCreated - $Failures[0].TimeCreated).TotalSeconds).ToString("0.00")
+        }
+        Add-OZOFinding ("I10 folder delete: failed attempts " + $Attempts + " (0: the first delete worked, or nothing was logged; 1: the retry ran and worked; 2: the retry ran and failed too), seconds from the first failure to the last " + $Span + ", '-Remove again later' warnings " + $Warnings.Count + ".")
         Add-OZOFinding ("After -Remove: provider folder exists " + (Test-Path -LiteralPath $script:Folder) + "; publisher key exists " + (Test-Path -LiteralPath $script:PublisherKey) + "; channel key exists " + (Test-Path -LiteralPath $script:ChannelKey) + "; .evtx exists " + (Test-Path -LiteralPath (Join-Path -Path ([Environment]::SystemDirectory) -ChildPath "winevt\Logs\One Zero One%4Operational.evtx")))
     }
-    It "I11 -Remove again says there is nothing to remove and exits 0" {
+    It "I11 -Remove again says there is nothing to remove, or deletes the folder the first -Remove left, and exits 0 (D14)" {
+        $Leftover = Test-Path -LiteralPath $script:Folder
+        $Start = Get-Date
         Invoke-OZOReal -Argument @("-Remove")
         $script:Code | Should -Be 0
+        # Determine if I10 left the folder; then this run deletes it (or warns again), otherwise it has nothing to remove
+        If ($Leftover) {
+            $Removed = -not (Test-Path -LiteralPath $script:Folder)
+            $Fallback = @(Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-PowerShell/Operational"; Id = 4100; StartTime = $Start } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "Removed the leftover provider folder|couldn't be deleted .*run this script with -Remove again later" })
+            Add-OZOFinding ("Second -Remove with the folder left over: deleted " + $Removed + "; matching messages in the PowerShell log " + $Fallback.Count)
+        } Else {
+            Add-OZOFinding "Second -Remove: the first had deleted the folder, so nothing to remove."
+        }
     }
 }

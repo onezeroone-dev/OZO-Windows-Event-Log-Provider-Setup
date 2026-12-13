@@ -16,7 +16,7 @@ BeforeAll {
     If ([String]::IsNullOrEmpty($ScriptPath) -eq $false) { $script:Target = $ScriptPath }
     $script:Payload = Get-OZOPayload -Path $script:OZOScriptPath
     # The fixed script's own functions that the tests mock, as stubs that throw; the real ones are never loaded here
-    . (Get-OZOFunctionScriptBlock -Path $script:OZOScriptPath -Name @("Test-OZOWow64Process", "Invoke-OZOProcess", "Get-OZOProgramFilesPath", "Get-OZOWevtutilPath", "Invoke-OZOWevtutil", "Write-OZOProviderFile", "Move-OZOItem", "Remove-OZOItem", "New-OZOFolder") -AsStub)
+    . (Get-OZOFunctionScriptBlock -Path $script:OZOScriptPath -Name @("Test-OZOWow64Process", "Invoke-OZOProcess", "Get-OZOProgramFilesPath", "Get-OZOWevtutilPath", "Invoke-OZOWevtutil", "Write-OZOProviderFile", "Move-OZOItem", "Remove-OZOItem", "New-OZOFolder", "Wait-OZOFileRelease") -AsStub)
     $script:RealProgramFiles = $env:ProgramFiles
     # The global variables that exist before any test runs; anything else a test's run leaves behind is removed before the next test, so G1 sees only its own run
     $script:GlobalNames = @(Get-Variable -Scope Global | ForEach-Object { $_.Name })
@@ -66,6 +66,15 @@ BeforeAll {
         # The genuine 1.2.1 files (another version gets a manifest that declares it); files named in TamperedFile get other bytes
         Set-OZOLoggerFile -Folder $Base -ManifestVersion $Version
         $global:OZOFake.Modules.Add([PSCustomObject]@{ Name = "OZOLogger"; Version = [Version]$Version; ModuleBase = $Base; Imported = [Boolean]$Imported })
+    }
+    Function ConvertTo-OZOJunction {
+        # Moves a folder elsewhere in TestDrive and leaves a junction to it in its place; returns the target's path (R2)
+        Param ([Parameter(Mandatory = $true)][String] $Path)
+        Assert-OZOTestDrivePath -Path $Path
+        $Target = Join-Path -Path (Get-OZOTestDriveRoot) -ChildPath ("target-" + [Guid]::NewGuid().ToString("N"))
+        [System.IO.Directory]::Move($Path, $Target)
+        $null = New-Item -ItemType Junction -Path $Path -Value $Target
+        return $Target
     }
 }
 
@@ -173,6 +182,35 @@ Describe "ozo-windows-event-log-provider-setup.ps1 on a fake machine" {
             Invoke-OZOSut -Remove
             $global:OZOFake.Registered | Should -BeFalse
             @($global:OZOFake.Events | Where-Object { $_.Id -eq 1001 -or $_.Payload -match "couldn't be deleted" }).Count | Should -BeGreaterThan 0
+            # The warning tells the operator to run the script with -Remove again later, which deletes the leftover folder (D14)
+            # With the provider gone, messages go to the PowerShell log (Id 4100), so the warning is found by its text
+            $Warnings = @($global:OZOFake.Events | Where-Object { $_.Payload -match "couldn't be deleted" })
+            $Warnings.Count | Should -Be 1
+            $Warnings[0].Payload | Should -Match "run this script with -Remove again later"
+            $Warnings[0].Payload | Should -Not -Match "delete it later"
+            # One retry after a short wait, then the warning (D13)
+            @($global:OZOFake.Calls | Where-Object { $_ -eq "Wait 2" }).Count | Should -Be 1
+            Should -Invoke Remove-OZOItem -Times 2 -Exactly -ParameterFilter { $LiteralPath -eq $global:OZOFake.Folder }
+            $script:ExitCode | Should -Be 0
+        }
+        It "T5d -Remove right after um deletes the folder on the retry when the DLL is released within the wait, without a warning (D13)" {
+            New-OZOFakeMachine -Registered $true
+            Set-OZOInstalledFile -Payload $script:Payload
+            # The first delete of the folder fails, as it does while the Event Log service still maps the DLL; the wait releases it
+            $global:OZOFake.FailOn["Remove"] = $global:OZOFake.Folder
+            Mock Wait-OZOFileRelease { $global:OZOFake.Calls.Add("Wait " + $Seconds); $global:OZOFake.FailOn.Remove("Remove") }
+            Invoke-OZOSut -Remove
+            @($global:OZOFake.Calls | Where-Object { $_ -eq "Wait 2" }).Count | Should -Be 1
+            Test-Path -LiteralPath $global:OZOFake.Folder | Should -BeFalse
+            # With the provider gone, a warning would go to the PowerShell log (Id 4100), never as Id 1001, so look for its text
+            (Get-OZOEventText) -join "`n" | Should -Not -Match "couldn't be deleted|Unable to delete"
+            $script:ExitCode | Should -Be 0
+        }
+        It "T5e -Remove doesn't wait when the folder is deleted the first time" {
+            New-OZOFakeMachine -Registered $true
+            Set-OZOInstalledFile -Payload $script:Payload
+            Invoke-OZOSut -Remove
+            Should -Invoke Wait-OZOFileRelease -Times 0 -Exactly
             $script:ExitCode | Should -Be 0
         }
         It "T6 -Remove on a machine without the provider changes nothing, says so and exits 0 (MF2)" {
@@ -184,7 +222,98 @@ Describe "ozo-windows-event-log-provider-setup.ps1 on a fake machine" {
             (Get-OZOEventText) -join "`n" | Should -Match "nothing to remove"
             $script:ExitCode | Should -Be 0
         }
-        It "T7 -Remove with the provider's folder missing still unregisters, without errors (SF3)" {
+        It "T6b -Remove with no provider but its folder left by an earlier -Remove deletes the folder, says so and exits 0 (D14)" {
+            New-OZOFakeMachine -Registered $false
+            Set-OZOInstalledFile -Payload $script:Payload
+            Invoke-OZOSut -Remove
+            $global:OZOFake.Wevtutil.Count | Should -Be 0
+            Test-Path -LiteralPath $global:OZOFake.Folder | Should -BeFalse
+            Test-Path -LiteralPath (Split-Path -Path $global:OZOFake.Folder -Parent) | Should -BeFalse -Because "the empty One Zero One folder goes too, as after a normal -Remove"
+            (Get-OZOEventText) -join "`n" | Should -Match ("Removed the leftover provider folder " + [Regex]::Escape($global:OZOFake.Folder))
+            (Get-OZOEventText) -join "`n" | Should -Not -Match "nothing to remove|couldn't be deleted|Unable to"
+            Should -Invoke Wait-OZOFileRelease -Times 0 -Exactly
+            @($global:OZOFake.Saves).Count | Should -Be 0 -Because "-Remove doesn't touch OZOLogger"
+            $script:ExitCode | Should -Be 0
+        }
+        It "T6c -Remove deletes a leftover folder on the retry when the first delete fails (D14)" {
+            New-OZOFakeMachine -Registered $false
+            Set-OZOInstalledFile -Payload $script:Payload
+            $global:OZOFake.FailOn["Remove"] = $global:OZOFake.Folder
+            Mock Wait-OZOFileRelease { $global:OZOFake.Calls.Add("Wait " + $Seconds); $global:OZOFake.FailOn.Remove("Remove") }
+            Invoke-OZOSut -Remove
+            @($global:OZOFake.Calls | Where-Object { $_ -eq "Wait 2" }).Count | Should -Be 1
+            Test-Path -LiteralPath $global:OZOFake.Folder | Should -BeFalse
+            (Get-OZOEventText) -join "`n" | Should -Not -Match "couldn't be deleted"
+            (Get-OZOEventText) -join "`n" | Should -Match "Removed the leftover provider folder"
+            $script:ExitCode | Should -Be 0
+        }
+        It "T6d -Remove warns, telling the operator to run it again later, and exits 0 when a leftover folder still can't be deleted (D14)" {
+            New-OZOFakeMachine -Registered $false
+            Set-OZOInstalledFile -Payload $script:Payload
+            $global:OZOFake.FailOn["Remove"] = $global:OZOFake.Folder
+            Invoke-OZOSut -Remove
+            Should -Invoke Remove-OZOItem -Times 2 -Exactly -ParameterFilter { $LiteralPath -eq $global:OZOFake.Folder }
+            Test-Path -LiteralPath $global:OZOFake.Folder | Should -BeTrue
+            # No provider is registered, so messages go to the PowerShell log (Id 4100); the warning is found by its text
+            $Warnings = @($global:OZOFake.Events | Where-Object { $_.Payload -match "couldn't be deleted" })
+            $Warnings.Count | Should -Be 1
+            $Warnings[0].Payload | Should -Match ([Regex]::Escape($global:OZOFake.Folder + " couldn't be deleted"))
+            $Warnings[0].Payload | Should -Match "run this script with -Remove again later"
+            (Get-OZOEventText) -join "`n" | Should -Not -Match "Removed the leftover provider folder"
+            $script:ExitCode | Should -Be 0
+        }
+        It "T6e -Remove unregisters but deletes nothing, warns and exits 0 when the provider's folder is a junction (R2, D15)" {
+            New-OZOFakeMachine -Registered $true
+            Set-OZOInstalledFile -Payload $script:Payload
+            $Target = ConvertTo-OZOJunction -Path $global:OZOFake.Folder
+            Invoke-OZOSut -Remove
+            $global:OZOFake.Registered | Should -BeFalse
+            Should -Invoke Remove-OZOItem -Times 0 -Exactly
+            (Get-Item -LiteralPath $global:OZOFake.Folder -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint | Should -BeTrue -Because "the junction is left alone"
+            Test-Path -LiteralPath (Join-Path -Path $Target -ChildPath "ozo-messages.dll") | Should -BeTrue -Because "the junction's target is never touched"
+            $Warnings = @($global:OZOFake.Events | Where-Object { $_.Payload -match "link or junction" })
+            $Warnings.Count | Should -Be 1
+            $Warnings[0].Payload | Should -Match ([Regex]::Escape($global:OZOFake.Folder))
+            $script:ExitCode | Should -Be 0
+        }
+        It "T6f -Remove unregisters but deletes nothing, warns and exits 0 when the One Zero One folder is a junction (R2, D15)" {
+            New-OZOFakeMachine -Registered $true
+            Set-OZOInstalledFile -Payload $script:Payload
+            $Parent = Split-Path -Path $global:OZOFake.Folder -Parent
+            $Target = ConvertTo-OZOJunction -Path $Parent
+            Invoke-OZOSut -Remove
+            $global:OZOFake.Registered | Should -BeFalse
+            Should -Invoke Remove-OZOItem -Times 0 -Exactly
+            Test-Path -LiteralPath (Join-Path -Path $Target -ChildPath "OZO-Windows-Event-Log-Provider\ozo-messages.dll") | Should -BeTrue -Because "nothing is deleted through the junction"
+            $Warnings = @($global:OZOFake.Events | Where-Object { $_.Payload -match "link or junction" })
+            $Warnings.Count | Should -Be 1
+            $Warnings[0].Payload | Should -Match ([Regex]::Escape($Parent + " is a link or junction"))
+            $script:ExitCode | Should -Be 0
+        }
+        It "T6g -Remove with no provider leaves a leftover folder that is a junction, warns and exits 0 (R2, D15)" {
+            New-OZOFakeMachine -Registered $false
+            Set-OZOInstalledFile -Payload $script:Payload
+            $Target = ConvertTo-OZOJunction -Path $global:OZOFake.Folder
+            Invoke-OZOSut -Remove
+            Should -Invoke Remove-OZOItem -Times 0 -Exactly
+            Test-Path -LiteralPath (Join-Path -Path $Target -ChildPath "ozo-messages.dll") | Should -BeTrue
+            (Get-OZOEventText) -join "`n" | Should -Match "link or junction"
+            (Get-OZOEventText) -join "`n" | Should -Not -Match "Removed the leftover provider folder"
+            $script:ExitCode | Should -Be 0
+        }
+        It "T6h -Remove deletes nothing and warns when it can't read whether the folder is a junction (fails closed, R2)" {
+            New-OZOFakeMachine -Registered $true
+            Set-OZOInstalledFile -Payload $script:Payload
+            Mock Get-Item { Microsoft.PowerShell.Management\Get-Item @PesterBoundParameters }
+            Mock Get-Item { throw [System.UnauthorizedAccessException]::new("Fake: access denied.") } -ParameterFilter { $LiteralPath -eq $global:OZOFake.Folder }
+            Invoke-OZOSut -Remove
+            $global:OZOFake.Registered | Should -BeFalse
+            Should -Invoke Remove-OZOItem -Times 0 -Exactly
+            Test-Path -LiteralPath $global:OZOFake.Dll | Should -BeTrue
+            @($global:OZOFake.Events | Where-Object { $_.Payload -match "link or junction" }).Count | Should -Be 1
+            $script:ExitCode | Should -Be 0
+        }
+        It "T7-Remove with the provider's folder missing still unregisters, without errors (SF3)" {
             New-OZOFakeMachine -Registered $true
             Invoke-OZOSut -Remove
             Get-OZOVerbList | Should -Be "um"
@@ -307,6 +436,31 @@ Describe "ozo-windows-event-log-provider-setup.ps1 on a fake machine" {
             Test-Path -LiteralPath $Leftover | Should -BeFalse
             $script:ExitCode | Should -Be 0
         }
+        It "T12d clears .old files on the already-current path too, and quietly leaves one that is still in use (D13, I7b)" {
+            New-OZOFakeMachine -Registered $true -ChannelSize 20971520
+            Set-OZOInstalledFile -Payload $script:Payload
+            $Free = $global:OZOFake.Dll + ".old-" + [Guid]::NewGuid().ToString("N")
+            $InUse = $global:OZOFake.Manifest + ".old-" + [Guid]::NewGuid().ToString("N")
+            [System.IO.File]::WriteAllText($Free, "old")
+            [System.IO.File]::WriteAllText($InUse, "old")
+            $global:OZOFake.FailOn["Remove"] = $InUse
+            Invoke-OZOSut
+            Test-Path -LiteralPath $Free | Should -BeFalse
+            Test-Path -LiteralPath $InUse | Should -BeTrue
+            $global:OZOFake.Wevtutil.Count | Should -Be 0 -Because "the provider is current"
+            @($global:OZOFake.Events | Where-Object { $_.Id -ne 1000 }).Count | Should -Be 0 -Because "a file still in use is skipped quietly"
+            $script:ExitCode | Should -Be 0
+        }
+        It "T12e after an update, the warning about an .old file still in use says it was left and that the next run deletes it (D13)" {
+            New-OZOFakeMachine -Registered $true -ChannelSize 20971520
+            Set-OZOInstalledFile -Payload $script:Payload -DllDiffers
+            $global:OZOFake.FailOn["Remove"] = "*.dll.old-*"
+            Invoke-OZOSut
+            $Warnings = @($global:OZOFake.Events | Where-Object { $_.Id -eq 1001 })
+            $Warnings.Count | Should -Be 1
+            $Warnings[0].Payload | Should -Match "Unable to delete the previous file .*ozo-messages\.dll\.old-[0-9a-f]{32} because it's still in use, so it was left in place; the next run of this script deletes it\."
+            $script:ExitCode | Should -Be 0
+        }
     }
 
     Context "-WhatIf (MF3)" {
@@ -342,12 +496,38 @@ Describe "ozo-windows-event-log-provider-setup.ps1 on a fake machine" {
             Should -Invoke Remove-OZOItem -Times 0 -Exactly
             $script:ExitCode | Should -Be 0
         }
+        It "W3b with -Remove leaves a leftover provider folder in place when no provider is registered (D14)" {
+            New-OZOFakeMachine -Registered $false
+            Set-OZOInstalledFile -Payload $script:Payload
+            Invoke-OZOSut -Remove -PassWhatIf
+            Test-Path -LiteralPath $global:OZOFake.Dll | Should -BeTrue
+            Should -Invoke Remove-OZOItem -Times 0 -Exactly
+            (Get-OZOEventText) -join "`n" | Should -Not -Match "Removed the leftover provider folder"
+            $script:ExitCode | Should -Be 0
+        }
         It "W4 doesn't download OZOLogger when the provider is current" {
             New-OZOFakeMachine -Registered $true
             Set-OZOInstalledFile -Payload $script:Payload
             Invoke-OZOSut -PassWhatIf
             @($global:OZOFake.Saves).Count | Should -Be 0
             Test-Path -LiteralPath $global:OZOFake.ModuleFolder | Should -BeFalse
+            $script:ExitCode | Should -Be 0
+        }
+        It "W5 doesn't install the NuGet provider when it's missing (SF9)" {
+            New-OZOFakeMachine
+            $global:OZOFake.NuGetVersion = $null
+            Invoke-OZOSut -PassWhatIf
+            @($global:OZOFake.ProviderInstalls).Count | Should -Be 0
+            $script:ExitCode | Should -Be 0
+        }
+        It "W6 on a current install deletes no .old files" {
+            New-OZOFakeMachine -Registered $true -ChannelSize 20971520
+            Set-OZOInstalledFile -Payload $script:Payload
+            $Leftover = $global:OZOFake.Dll + ".old-" + [Guid]::NewGuid().ToString("N")
+            [System.IO.File]::WriteAllText($Leftover, "old")
+            Invoke-OZOSut -PassWhatIf
+            Test-Path -LiteralPath $Leftover | Should -BeTrue
+            Should -Invoke Remove-OZOItem -Times 0 -Exactly
             $script:ExitCode | Should -Be 0
         }
     }
@@ -455,6 +635,61 @@ Describe "ozo-windows-event-log-provider-setup.ps1 on a fake machine" {
             @(Get-ChildItem -LiteralPath $global:OZOFake.ModuleFolder -Force).Name | Should -Be @("1.2.1")
             $script:ExitCode | Should -Be 0
         }
+        It "M11 installs the NuGet provider for all users when it's missing, then installs OZOLogger (SF9)" {
+            New-OZOFakeMachine
+            $global:OZOFake.NuGetVersion = $null
+            Invoke-OZOSut
+            @($global:OZOFake.ProviderInstalls).Count | Should -Be 1
+            $global:OZOFake.ProviderInstalls[0].Name | Should -Be "NuGet"
+            $global:OZOFake.ProviderInstalls[0].MinimumVersion | Should -Be "2.8.5.201"
+            $global:OZOFake.ProviderInstalls[0].Force | Should -BeTrue
+            $global:OZOFake.ProviderInstalls[0].Scope | Should -Be "AllUsers"
+            @($global:OZOFake.Saves).Count | Should -Be 1
+            Test-Path -LiteralPath (Join-Path -Path $global:OZOFake.ModuleFolder -ChildPath "1.2.1\OZOLogger.psd1") | Should -BeTrue
+            $script:ExitCode | Should -Be 0
+        }
+        It "M12 installs the NuGet provider when only a version older than 2.8.5.201 is there (SF9)" {
+            New-OZOFakeMachine
+            $global:OZOFake.NuGetVersion = "2.8.5.122"
+            Invoke-OZOSut
+            @($global:OZOFake.ProviderInstalls).Count | Should -Be 1
+            $script:ExitCode | Should -Be 0
+        }
+        It "M13 doesn't install the NuGet provider when 2.8.5.201 or later is there (SF9)" {
+            New-OZOFakeMachine
+            Invoke-OZOSut
+            @($global:OZOFake.ProviderInstalls).Count | Should -Be 0
+            @($global:OZOFake.Saves).Count | Should -Be 1
+            $script:ExitCode | Should -Be 0
+        }
+        It "M14 warns about the NuGet provider, naming the command to run, not the Gallery, when it can't be installed, and exits 1 after setting up the provider (SF9, D14)" {
+            New-OZOFakeMachine
+            $global:OZOFake.NuGetVersion = $null
+            $global:OZOFake.NuGetInstallFails = $true
+            Invoke-OZOSut
+            # The event log provider is registered and its channel set up before OZOLogger is looked at, so the failure leaves it working
+            $global:OZOFake.Registered | Should -BeTrue
+            $global:OZOFake.ChannelEnabled | Should -BeTrue
+            (Get-OZOEventText) -join "`n" | Should -Match "Thank you for installing"
+            @($global:OZOFake.Saves).Count | Should -Be 0
+            $Warnings = @($global:OZOFake.Events | Where-Object { $_.Id -eq 1001 })
+            $Warnings.Count | Should -Be 1
+            $Warnings[0].Payload | Should -Match "NuGet package provider"
+            $Warnings[0].Payload | Should -Match ([Regex]::Escape("Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope AllUsers"))
+            $Warnings[0].Payload | Should -Not -Match "Unable to download OZOLogger|Gallery can be reached"
+            Test-Path -LiteralPath (Join-Path -Path $global:OZOFake.ModuleFolder -ChildPath "1.2.1") | Should -BeFalse
+            $script:ExitCode | Should -Be 1 -Because "deployment tools should notice that OZOLogger wasn't installed (D14)"
+        }
+        It "M14b exits 1 when the NuGet provider can't be installed on a machine whose provider is already current (D14)" {
+            New-OZOFakeMachine -Registered $true -ChannelSize 20971520
+            Set-OZOInstalledFile -Payload $script:Payload
+            $global:OZOFake.NuGetVersion = $null
+            $global:OZOFake.NuGetInstallFails = $true
+            Invoke-OZOSut
+            $global:OZOFake.Registered | Should -BeTrue
+            @($global:OZOFake.Events | Where-Object { $_.Id -eq 1001 -and $_.Payload -match "Unable to install the NuGet package provider" }).Count | Should -Be 1
+            $script:ExitCode | Should -Be 1
+        }
     }
 
     Context "The log channel: enabled, 20 MB, never shrunk (D7)" {
@@ -481,8 +716,27 @@ Describe "ozo-windows-event-log-provider-setup.ps1 on a fake machine" {
             Invoke-OZOSut
             Get-OZOVerbList | Should -Be "sl"
             $global:OZOFake.ChannelEnabled | Should -BeTrue
-            @($global:OZOFake.Events | Where-Object { $_.Id -eq 1001 -and $_.Payload -match "One Zero One/Operational was disabled; enabling it" }).Count | Should -Be 1
+            @($global:OZOFake.Events | Where-Object { $_.Id -eq 1001 -and $_.Payload -match "One Zero One/Operational was disabled, so this script enabled it again" }).Count | Should -Be 1
             $script:ExitCode | Should -Be 0
+        }
+        It "C3b logs the disabled-channel warning only once the channel is enabled, since a disabled channel drops it (I6)" {
+            New-OZOFakeMachine -Registered $true -ChannelEnabled $false -ChannelSize 20971520
+            Set-OZOInstalledFile -Payload $script:Payload
+            Invoke-OZOSut
+            $Warning = @($global:OZOFake.Events | Where-Object { $_.Id -eq 1001 -and $_.Payload -match "was disabled" })
+            $Warning.Count | Should -Be 1
+            $Warning[0].Provider | Should -Be "One Zero One"
+            $Warning[0].ChannelEnabled | Should -BeTrue
+            $script:ExitCode | Should -Be 0
+        }
+        It "C3c logs no disabled-channel warning when wevtutil sl fails, only the error" {
+            New-OZOFakeMachine -Registered $true -ChannelEnabled $false -ChannelSize 20971520
+            Set-OZOInstalledFile -Payload $script:Payload
+            Set-OZOWevtutilExit -Verb "sl" -ExitCode 5
+            Invoke-OZOSut
+            @($global:OZOFake.Events | Where-Object { $_.Payload -match "was disabled" }).Count | Should -Be 0
+            @($global:OZOFake.Events | Where-Object { $_.Id -eq 1002 -and $_.Payload -match "wevtutil sl failed" }).Count | Should -Be 1
+            $script:ExitCode | Should -Be 1
         }
         It "C4 a current install with a larger size an administrator set is left alone" {
             New-OZOFakeMachine -Registered $true -ChannelSize 104857600

@@ -31,6 +31,9 @@ Function New-OZOFolder { [CmdletBinding(SupportsShouldProcess = $true)] Param ($
 Function Get-Module { Param ($Name, [Switch] $ListAvailable, $ErrorAction) }
 Function Save-Module { [CmdletBinding(SupportsShouldProcess = $true)] Param ($Name, $RequiredVersion, $Repository, $Path, [Switch] $Force) If ($env:OZO_GALLERY -eq "offline") { throw "Fake: the Gallery can't be reached." }; Assert-OZOStubPath $Path; $Folder = Join-Path -Path (Join-Path -Path $Path -ChildPath $Name) -ChildPath ([String]$RequiredVersion); $null = New-Item -ItemType Directory -Path $Folder -Force; ForEach ($File in @(($Name + ".psd1"), ($Name + ".psm1"))) { [System.IO.File]::WriteAllBytes((Join-Path -Path $Folder -ChildPath $File), [System.IO.File]::ReadAllBytes((Join-Path -Path $env:OZO_FIXTURE -ChildPath $File))) }; If ([String]::IsNullOrEmpty($env:OZO_TAMPER) -eq $false) { [System.IO.File]::AppendAllText((Join-Path -Path $Folder -ChildPath $env:OZO_TAMPER), "`r`n# not the published bytes`r`n") } }
 Function Get-AuthenticodeSignature { Param ($LiteralPath) $Thumbprint = "19427FB7C35C0984D42122170FA173B9242D529D"; If ($env:OZO_SIGNER -eq "bad") { $Thumbprint = "0000000000000000000000000000000000000000" }; [PSCustomObject]@{ Status = "Valid"; SignatureType = "Authenticode"; SignerCertificate = [PSCustomObject]@{ Thumbprint = $Thumbprint }; TimeStamperCertificate = [PSCustomObject]@{ Thumbprint = "TS" } } }
+Function Get-PackageProvider { Param ($Name, [Switch] $ListAvailable, $ErrorAction) If ($env:OZO_NUGET -ne "missing" -and $env:OZO_NUGET -ne "fail") { [PSCustomObject]@{ Name = "NuGet"; Version = "2.8.5.208" } } }
+Function Install-PackageProvider { [CmdletBinding(SupportsShouldProcess = $true)] Param ($Name, $MinimumVersion, [Switch] $Force, $Scope) [Console]::WriteLine("NUGET Install-PackageProvider " + $Name + " " + $MinimumVersion + " " + $Scope); If ($env:OZO_NUGET -eq "fail") { throw "Fake: unable to download the NuGet provider." } }
+Function Wait-OZOFileRelease { Param ($Seconds) [Console]::WriteLine("WAIT " + $Seconds) }
 Function Update-Module { Param ($Name, $ErrorAction) [Console]::WriteLine("MODULE Update-Module " + $Name) }
 Function Install-Module { Param ($Name, $ErrorAction) [Console]::WriteLine("MODULE Install-Module " + $Name) }
 If ($env:OZO_ACTION_THROWS -eq "1") { Function Get-OZOProviderAction { throw [System.InvalidOperationException]::new("Fake unexpected failure.") } }
@@ -45,12 +48,26 @@ If ($env:OZO_ACTION_THROWS -eq "1") { Function Get-OZOProviderAction { throw [Sy
         Param (
             [String[]] $Argument = @(),
             [Hashtable] $Machine = @{},
-            [String] $PowerShell = $script:PowerShell64
+            [String] $PowerShell = $script:PowerShell64,
+            [Switch] $LoggerInstalled,
+            [Switch] $ProviderFolderLeftover
         )
         $Root = Join-Path -Path (Get-OZOTestDriveRoot) -ChildPath ("child-" + [Guid]::NewGuid().ToString("N"))
         $null = New-Item -ItemType Directory -Path (Join-Path -Path $Root -ChildPath "pf")
         $script:Root = $Root
-        $Variables = @{ OZO_TEST_ROOT = $Root; OZO_ARCH = "9"; OZO_REG = "0"; OZO_WEVT_FAIL = ""; OZO_GALLERY = ""; OZO_SIGNER = ""; OZO_ACTION_THROWS = ""; OZO_FIXTURE = $script:OZOLoggerFixture; OZO_TAMPER = "" }
+        # Determine if the provider's folder should be there without a registered provider, as an earlier -Remove that couldn't delete it leaves it
+        If ($ProviderFolderLeftover) {
+            $Folder = Join-Path -Path $Root -ChildPath "pf\One Zero One\OZO-Windows-Event-Log-Provider"
+            $null = New-Item -ItemType Directory -Path $Folder -Force
+            [System.IO.File]::WriteAllText((Join-Path -Path $Folder -ChildPath "ozo-messages.dll"), "leftover")
+        }
+        # Determine if OZOLogger 1.2.1 should already be installed for all users: the genuine fixture files, so the real hash check runs
+        If ($LoggerInstalled) {
+            $Module = Join-Path -Path $Root -ChildPath "pf\WindowsPowerShell\Modules\OZOLogger\1.2.1"
+            $null = New-Item -ItemType Directory -Path $Module -Force
+            ForEach ($File in @("OZOLogger.psd1", "OZOLogger.psm1")) { [System.IO.File]::WriteAllBytes((Join-Path -Path $Module -ChildPath $File), [System.IO.File]::ReadAllBytes((Join-Path -Path $script:OZOLoggerFixture -ChildPath $File))) }
+        }
+        $Variables = @{ OZO_TEST_ROOT = $Root; OZO_ARCH = "9"; OZO_REG = "0"; OZO_WEVT_FAIL = ""; OZO_GALLERY = ""; OZO_SIGNER = ""; OZO_ACTION_THROWS = ""; OZO_FIXTURE = $script:OZOLoggerFixture; OZO_TAMPER = ""; OZO_NUGET = "" }
         ForEach ($Key in $Machine.Keys) { $Variables[$Key] = $Machine[$Key] }
         Try {
             ForEach ($Key in $Variables.Keys) { [Environment]::SetEnvironmentVariable($Key, $Variables[$Key], "Process") }
@@ -127,6 +144,37 @@ Describe "Exit codes from powershell.exe -File (MF6)" {
         $script:Out | Should -Not -Match "WEVTUTIL"
         Test-Path -LiteralPath (Join-Path -Path $script:Root -ChildPath "pf\One Zero One") | Should -BeFalse
         Test-Path -LiteralPath (Join-Path -Path $script:Root -ChildPath "pf\WindowsPowerShell") | Should -BeFalse
+        $script:Code | Should -Be 0
+    }
+    It "E12 -WhatIf with OZOLogger 1.2.1 already installed checks it and exits 0 (I5)" {
+        # Get-FileHash isn't stubbed: 5.1's real one returns nothing under powershell.exe -File -WhatIf, which made this exit 1
+        Invoke-OZOChild -Argument @("-WhatIf") -LoggerInstalled
+        $script:Out | Should -Not -Match "Unexpected error|Exception"
+        $script:Out | Should -Match "OZOLogger 1\.2\.1 is installed and its signatures are valid"
+        $script:Out | Should -Not -Match "WEVTUTIL"
+        $script:Code | Should -Be 0
+    }
+    It "E13 a NuGet provider that can't be installed warns, naming the command to run, and exits 1 after registering the event log provider (SF9, D14)" {
+        Invoke-OZOChild -Machine @{ OZO_NUGET = "fail" }
+        $script:Out | Should -Match "WEVTUTIL im "
+        $script:Out | Should -Match "NUGET Install-PackageProvider NuGet 2\.8\.5\.201 AllUsers"
+        $script:Out | Should -Match "EVENT 1001 .*Unable to install the NuGet package provider.*Install-PackageProvider -Name NuGet -MinimumVersion 2\.8\.5\.201 -Force -Scope AllUsers"
+        $script:Out | Should -Not -Match "Unable to download OZOLogger"
+        # The provider is registered first, then the NuGet provider is tried
+        $script:Out.IndexOf("WEVTUTIL im ") | Should -BeLessThan $script:Out.IndexOf("NUGET Install-PackageProvider")
+        $script:Code | Should -Be 1
+    }
+    It "E15 -Remove without a provider but with its folder left over deletes the folder and exits 0 (D14)" {
+        Invoke-OZOChild -Argument @("-Remove") -ProviderFolderLeftover
+        $script:Out | Should -Not -Match "WEVTUTIL"
+        $script:Out | Should -Match "Removed the leftover provider folder"
+        Test-Path -LiteralPath (Join-Path -Path $script:Root -ChildPath "pf\One Zero One") | Should -BeFalse
+        $script:Code | Should -Be 0
+    }
+    It "E14 a missing NuGet provider is installed, then OZOLogger, and the run exits 0 (SF9)" {
+        Invoke-OZOChild -Machine @{ OZO_NUGET = "missing" }
+        $script:Out | Should -Match "NUGET Install-PackageProvider NuGet 2\.8\.5\.201 AllUsers"
+        $script:Out | Should -Match "Installed OZOLogger 1\.2\.1 for all users"
         $script:Code | Should -Be 0
     }
 }

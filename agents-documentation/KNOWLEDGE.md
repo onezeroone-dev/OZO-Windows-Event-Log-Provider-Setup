@@ -15,8 +15,8 @@ only what's specific to this script.
   `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-UnitTests.ps1`
   From Claude Code's tools, start 5.1 through Bash with
   `env -u PSModulePath powershell.exe ...` (see the pitfalls file, "Running
-  Windows PowerShell 5.1 alongside PowerShell 7"). 180 tests, about 60
-  seconds; all passed 2026-12-12 on 5.1.26100 with Pester 6.2.0. **Verified**
+  Windows PowerShell 5.1 alongside PowerShell 7"). 222 tests, about 80
+  seconds; all passed 2026-12-12 (after D15) on 5.1.26100 with Pester 6.2.0. **Verified**
 - **Old-code check:** `.\Tests\Invoke-UnitTests.ps1 -ScriptPath <copy of
   another version>` runs only the whole-script and exit-code tests against
   that copy. Against v1.0.1 (`git show 11d48c8:ozo-windows-event-log-provider-setup.ps1`,
@@ -96,7 +96,8 @@ only what's specific to this script.
   them back; rename the installed files to `.old-<id>` and the new ones into
   place; read the channel's settings; `wevtutil um` with the `.old` manifest;
   `im` the new one; set up the channel; delete the `.old` files (a refusal is
-  a warning; the next run clears leftovers). If `im` fails, the `.old` files
+  a warning; every later run, the already-current one included, clears
+  leftovers, skipping files still in use quietly (D13)). If `im` fails, the `.old` files
   are renamed back and registered again. Renaming works while the service
   maps the DLL; overwriting doesn't. **Verified** on the workstation with a
   child process holding the DLL by `LoadLibraryExW(path, 0, 0x22)`
@@ -104,8 +105,25 @@ only what's specific to this script.
 - **Channel (D7):** enabled, at least 20 MB (`/ms:20971520`), never smaller
   than the size before an update or now; retention is left at the manifest
   default (circular). On the already-current path a disabled channel is
-  enabled with a warning, and a smaller one grown. `Set-OZOProviderChannel`
-  is the one place for channel settings.
+  enabled with a warning, logged only after `sl` succeeds (a disabled channel
+  drops events silently; I6, D13), and a smaller one grown.
+  `Set-OZOProviderChannel` is the one place for channel settings.
+- **`-Remove` and a mapped DLL (D13):** the Event Log service can keep the DLL
+  mapped for a few seconds after `um`, so a failed folder delete is retried
+  once after `Wait-OZOFileRelease -Seconds 2` (mocked in the tests), then
+  warned about, telling the operator to run `-Remove` again later. That later
+  `-Remove` finds no provider but the folder, and deletes it with the same
+  retry (`Remove-OZOProviderFolder`, shared with `Uninstall-OZOProvider`,
+  behind its own `ShouldProcess`), exit 0 (D14).
+- **Links and junctions (R2, D15):** `Remove-OZOProviderFolder` deletes
+  nothing when the provider folder or `One Zero One` is a reparse point (or
+  its attributes can't be read); it warns and returns Warned, exit 0. Tests
+  T6e-T6h make real junctions in TestDrive (no elevation needed on 5.1).
+  **Verified** 2026-12-12.
+- **Hashing:** `Get-OZOFileSha256` (.NET `SHA256`, read-only stream, both
+  disposed), never `Get-FileHash`, which returns nothing on 5.1 under
+  `powershell.exe -File ... -WhatIf` (I5, D13). A static test forbids
+  `Get-FileHash` in the script.
 - **OZOLogger (D6):** exactly 1.2.1, for all users, saved with
   `Save-Module -Repository PSGallery -RequiredVersion 1.2.1 -Force` into a
   hidden folder beside the version folders, checked with the verified-upgrade
@@ -115,8 +133,22 @@ only what's specific to this script.
   pinned file that is missing, fails) and the manifest's version, moved to a
   hidden staging folder, checked again, then renamed to `1.2.1`. An installed
   `1.2.1` gets the same check (PaulBlart N1, D11).
-  `-Force` there only stops the NuGet-bootstrap and untrusted-repository
-  prompts (SF9); `Save-Module` has no publisher check to bypass. A newer
+  Before saving, `Install-OZONuGetProvider` installs the NuGet provider
+  (`Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force
+  -Scope AllUsers`) when `Get-PackageProvider -ListAvailable` shows none at
+  2.8.5.201 or later: PowerShellGet 1.0.0.1's own bootstrap calls
+  `ShouldContinue` despite `-Force`, which throws under `-NonInteractive`
+  (SF9, lab-verified). A failure there is a warning naming that command,
+  result `NuGetUnavailable`, exit 1 (D14; was exit 0 under D13).
+  **The NuGet provider bootstrap is protected by HTTPS only (D15):**
+  PackageManagement checks no signature on it, and the feed lists no hash
+  for it, so nothing in it is signature- or hash-checked; don't write
+  otherwise in docs or comments. OZOLogger itself stays signature- and
+  hash-pinned. Option B (pin NuGet 2.8.5.208 by SHA256 and Microsoft signer)
+  is the recorded hardening for a later release. **Verified** by PaulBlart
+  (review 3, R1) against the open-source PackageManagement and the live feed. The event log provider is registered and its channel set up before OZOLogger is looked at, so it works even then. `-Force` on `Save-Module` now
+  only accepts the untrusted-repository notice; it has no publisher check to
+  bypass. A newer
   version for all users is left alone, unchecked (N8). Never `Install-Module`
   or `Update-Module`. Each run first deletes hidden `.<version>.save-<id>` and
   `.<version>.verify-<id>` folders a killed run left (exact, case-sensitive
@@ -136,8 +168,9 @@ only what's specific to this script.
   `.psm1` `3EA724C7CE3CE770C74A2AF18B56BD3F85194AA46B7998A918A0CF1895A72B79`
   (PaulBlart and Pshelly, each with `Save-Module` into an empty folder,
   2026-12-12). **Verified**
-- **Exit codes:** 0 success (also: nothing to remove, Gallery unreachable,
-  `-WhatIf`), 1 failure, or the 64-bit child's code after a relaunch. One
+- **Exit codes:** 0 success (also: nothing to remove, a leftover folder
+  removed or warned about, Gallery unreachable, `-WhatIf`), 1 failure (also: NuGet
+  provider couldn't be installed, D14), or the 64-bit child's code after a relaunch. One
   `exit` at the end of the script, behind a `Try`/`Catch`.
 - **Testability:** plain functions; every change is behind its own
   `ShouldProcess` in a thin wrapper (`Invoke-OZOWevtutil`,

@@ -2,6 +2,82 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-12 (consultant, takeover and D13-D15)
+
+- Agents: consultant, Pshelly (four jobs), Commela (three passes), PaulBlart,
+  Lawra
+- The human chose D13 (lab findings), D14 (NuGet failure exit 1, second
+  `-Remove`) and D15 (NuGet bootstrap HTTPS-only accepted; junction guard).
+  Implemented test first; 222 unit tests pass, PSScriptAnalyzer clean;
+  integration run 2 on the AD lab passed 13 of 13; F1/F2 test fixes await a
+  lab rerun. No mutants this session (Contesta not yet called).
+
+## 2026-12-12 (pre-release wording)
+
+- Agents: Commela
+- CHANGELOG 1.1.0 R2 line now ends "A registered provider is still
+  unregistered". Script `.PARAMETER Remove` help, its `HelpMessage` and the
+  README Parameters row mention the link/junction case. README *Messages*
+  adds F3: PowerShell 5.1's own 4100 warnings during install, update or
+  `-Remove` are expected (cause inferred, not confirmed).
+- 222 unit tests pass on 5.1 (Commela's run, not audited); PSScriptAnalyzer 0.
+
+## 2026-12-12 (integration-run-2 F1, F2)
+
+- Agents: Pshelly (tests only)
+- `$script:RunStart` in BeforeAll; I6, I8 (also affected) and I9 now search
+  only this run's events (FilterHashtable StartTime). I10 records the failed
+  folder-delete attempts (PowerShell/Operational 4100 `RemoveFileSystemItem*`,
+  clustered by gaps over 1 s), so the 2-second retry is visible.
+- Parse 0 errors (5.1), PSScriptAnalyzer clean, unit suite 222/0. Not yet run
+  in the lab.
+
+## 2026-12-12 (integration run 2)
+
+- Agents: Pshelly
+- AD lab client, 1.1.0 uncommitted (script SHA256 `EAC6DF5C...`): 13 of 13 integration tests passed (exit 0; Pshelly's run, not audited). With OZOLogger and NuGet moved aside first: the script installed NuGet itself, then OZOLogger 1.2.1; I5 `-WhatIf` exit 0 with OZOLogger installed; I6 warning stored; `.old` cleared on the already-current path; the 2 s retry ran 3 times and worked once; the second `-Remove` deleted the leftover folder. Manual R2 junction check passed.
+- NuGet 2.8.5.208 fetched in the lab matches PaulBlart's SHA256 and Microsoft thumbprint. Client restored (provider 1.0.1, OZOLogger 1.1.0 and 1.2.1, NuGet); VMs off.
+- Finding F1 (tests, not changed): I9 and I6 search the log without a time filter, so stale events can satisfy them. Details: `reviews/integration-run-2-2026-12-12.md`. Not committed.
+
+## 2026-12-12 (D15, SECURITY.md)
+
+- Lawra: SECURITY.md's NuGet bullet now says the script itself installs the
+  NuGet provider for all users when it's missing, with HTTPS as its only
+  protection (no signature or hash check, D15 R1), and that the script exits
+  with 1 when the install fails (D14). The rest of SECURITY.md was checked
+  against 1.1.0 and is still accurate. The consultant aligned its wording
+  with Commela's D15 sentence.
+
+## 2026-12-12 (D15 wording)
+
+- Agents: Commela
+- NuGet sentence in the script `.DESCRIPTION`, README and CHANGELOG now reads "over HTTPS, as it does the first time `Install-Module` is used on a computer; unlike OZOLogger, its signature and hash aren't checked" (the old "pinned signature" hinted that some signature check happens); "If that fails" made "If installing it fails". `Remove-OZOProviderFolder` help clarified; its link/junction warning now ends "if you delete it by hand, delete only the link, not the folder it points to". New CHANGELOG 1.1.0 Fixed line and README *What -Remove deletes* paragraph for the R2 guard. Install-OZONuGetProvider and Install-OZOLoggerModule help needed no change.
+- Matchers ("link or junction", "<path> is a link or junction") unchanged. 222 unit tests pass on 5.1 (Commela's run, not audited, exit 0); PSScriptAnalyzer 0 findings on 5.1. Not committed.
+
+## 2026-12-12 (D15)
+
+- Agents: Pshelly
+- R2, test first (T6e-T6h failed on the old code, then passed): `Remove-OZOProviderFolder` deletes nothing when the provider folder or `One Zero One` is a link or junction, or its attributes can't be read; it logs a warning and returns Warned, so the exit code stays 0, as for any folder it couldn't delete. T5d now matches the warning text instead of Id 1001 (shown to bite with a mutant).
+- R1 wording: the script's description and two function helps, README, CHANGELOG and KNOWLEDGE.md now say the NuGet bootstrap is protected by HTTPS only.
+- 222 unit tests pass on 5.1 (Pshelly's run, not audited); PSScriptAnalyzer 0 findings on 5.1 and 7. Not committed.
+
+## 2026-12-12 (D13/D14 wording)
+
+- Agents: Commela
+- Wording pass on D13/D14: NuGet warning shortened, command now ends with `;` (harmless if copied) instead of a sentence period; script `.DESCRIPTION`, `-Remove` help and HelpMessage, `Remove-OZOProviderFolder` and `Uninstall-OZOProvider` help reworded; CHANGELOG 1.1.0 tightened; README covers NuGet (description, prerequisites, upgrading, exit codes), `.old` clearing, the retry and the second `-Remove`. GUIDE.md needed no change.
+- 218 unit tests pass on 5.1 (Commela's run, not audited); PSScriptAnalyzer 0 findings on 5.1. No test matcher changed. Not committed.
+
+## 2026-12-12 (D14)
+
+- Agents: Pshelly
+- Implemented D14, test first (8 new or changed tests failed on the D13 code, then passed): a NuGet provider that can't be installed now exits 1 (the event log provider is already registered and its channel set up); a second `-Remove` deletes a provider folder an earlier `-Remove` left (`Remove-OZOProviderFolder`, shared, behind `ShouldProcess`, same retry), and the warning now says to run `-Remove` again later.
+- 218 unit tests pass on 5.1 (Pshelly's run, not audited); PSScriptAnalyzer 0 findings on 5.1 and 7. Help, CHANGELOG 1.1.0, KNOWLEDGE.md and integration test I11 updated; README and GUIDE left for Commela. Not committed.
+## 2026-12-12 (D13 fixes)
+
+- Agents: Pshelly
+- Implemented D13, test first (29 new or reworded tests failed on the old logic, then passed): I6 warning after `sl`; `Get-OZOFileSha256` replaces `Get-FileHash` (I5, plus a real `-File -WhatIf` run with OZOLogger installed); NuGet provider installed for all users when missing, with its own warning (SF9); `.old` leftovers cleared on every run, warning reworded; `-Remove` retries the folder delete once after 2 seconds.
+- 212 unit tests pass on 5.1 (Pshelly's run, not audited); PSScriptAnalyzer 0 findings on 5.1 and 7. CHANGELOG 1.1.0 and KNOWLEDGE.md updated; integration tests I5, I6, I9 (and I7b, I10) to rerun in the lab. Not committed.
+
 ## 2026-12-12 (later)
 
 - Agents: consultant, PaulBlart, Commela, Lawra, Pshelly

@@ -29,6 +29,7 @@ BeforeAll {
             ModuleThumbprint    = @("19427FB7C35C0984D42122170FA173B9242D529D")
             ModuleFileHash      = $script:OZOLoggerHash.Clone()
             ModuleRoot          = (Join-Path -Path $Root -ChildPath "WindowsPowerShell\Modules")
+            NuGetMinimumVersion = "2.8.5.201"
         }
     }
 }
@@ -250,6 +251,77 @@ Describe "The file wrappers honour -WhatIf and write only what they're asked (MF
         New-OZOFolder -LiteralPath $Path
         Test-Path -LiteralPath $Path -PathType Container | Should -BeTrue
     }
+    It "Wait-OZOFileRelease waits the given number of seconds" {
+        Mock Start-Sleep { }
+        Wait-OZOFileRelease -Seconds 2
+        Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 2 }
+    }
+}
+
+Describe "Get-OZOFileSha256 (I5)" {
+    It "returns the SHA256 as 64 uppercase hexadecimal digits, the same as Get-FileHash" {
+        $File = Join-Path -Path (Get-OZOTestDriveRoot) -ChildPath ("h-" + [Guid]::NewGuid().ToString("N") + ".txt")
+        [System.IO.File]::WriteAllText($File, "abc")
+        Get-OZOFileSha256 -LiteralPath $File | Should -BeExactly "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"
+    }
+    It "returns the hash under a global -WhatIf" {
+        $File = Join-Path -Path (Get-OZOTestDriveRoot) -ChildPath ("h-" + [Guid]::NewGuid().ToString("N") + ".txt")
+        [System.IO.File]::WriteAllText($File, "abc")
+        Try {
+            $global:WhatIfPreference = $true
+            $Hash = Get-OZOFileSha256 -LiteralPath $File
+        } Finally {
+            $global:WhatIfPreference = $false
+        }
+        $Hash | Should -BeExactly "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"
+    }
+    It "reads a file that another process has open for reading, and releases it afterwards" {
+        $File = Join-Path -Path (Get-OZOTestDriveRoot) -ChildPath ("h-" + [Guid]::NewGuid().ToString("N") + ".txt")
+        [System.IO.File]::WriteAllText($File, "abc")
+        $Open = [System.IO.File]::Open($File, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        Try {
+            Get-OZOFileSha256 -LiteralPath $File | Should -BeExactly "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"
+        } Finally {
+            $Open.Dispose()
+        }
+        # Disposed: the file can be deleted at once
+        { [System.IO.File]::Delete($File) } | Should -Not -Throw
+    }
+    It "throws for a missing file" {
+        { Get-OZOFileSha256 -LiteralPath (Join-Path -Path (Get-OZOTestDriveRoot) -ChildPath "missing.txt") } | Should -Throw
+    }
+}
+
+Describe "Install-OZONuGetProvider (SF9)" {
+    BeforeEach {
+        New-OZOFakeMachine
+        . $script:OZOMocks
+    }
+    It "does nothing when NuGet <Version> is installed" -ForEach @(@{ Version = "2.8.5.201" }, @{ Version = "2.8.5.208" }, @{ Version = "3.0.0.1" }) {
+        $global:OZOFake.NuGetVersion = $Version
+        Install-OZONuGetProvider -MinimumVersion "2.8.5.201"
+        $global:OZOFake.ProviderInstalls.Count | Should -Be 0
+    }
+    It "installs NuGet for all users, without prompting, when <Label>" -ForEach @(@{ Label = "it's missing"; Version = $null }, @{ Label = "only an older version is installed"; Version = "2.8.5.122" }) {
+        $global:OZOFake.NuGetVersion = $Version
+        Install-OZONuGetProvider -MinimumVersion "2.8.5.201"
+        $global:OZOFake.ProviderInstalls.Count | Should -Be 1
+        $global:OZOFake.ProviderInstalls[0].Name | Should -Be "NuGet"
+        $global:OZOFake.ProviderInstalls[0].MinimumVersion | Should -Be "2.8.5.201"
+        $global:OZOFake.ProviderInstalls[0].Force | Should -BeTrue
+        $global:OZOFake.ProviderInstalls[0].Scope | Should -Be "AllUsers"
+        (Get-OZOEventText) -join "`n" | Should -Match "Installed the NuGet package provider for all users"
+    }
+    It "installs nothing under -WhatIf" {
+        $global:OZOFake.NuGetVersion = $null
+        Install-OZONuGetProvider -MinimumVersion "2.8.5.201" -WhatIf
+        $global:OZOFake.ProviderInstalls.Count | Should -Be 0
+    }
+    It "throws when the install fails" {
+        $global:OZOFake.NuGetVersion = $null
+        $global:OZOFake.NuGetInstallFails = $true
+        { Install-OZONuGetProvider -MinimumVersion "2.8.5.201" } | Should -Throw "*unable to download the NuGet provider*"
+    }
 }
 
 Describe "Write-OZOProvider (SF8)" {
@@ -344,6 +416,17 @@ Describe "Test-OZOModuleFile (M1)" {
             @($Results | Where-Object { $_.Result -ne "Pass" }).Count | Should -Be 0
             @($Results | Where-Object { $_.Detail -like "*; SHA256 matches the pinned hash" }).Count | Should -Be 2
         }
+        It "still hashes every file when -WhatIf is set globally, as powershell.exe -File script.ps1 -WhatIf sets it (I5)" {
+            # 5.1's Get-FileHash is a script function that obeys a global $WhatIfPreference and then returns nothing (powershell-pitfalls.md)
+            Try {
+                $global:WhatIfPreference = $true
+                $Results = @(Test-OZOModuleFile -Path $script:Folder -AllowedThumbprint "19427FB7C35C0984D42122170FA173B9242D529D" -RequiredFileHash $script:Hashes)
+            } Finally {
+                $global:WhatIfPreference = $false
+            }
+            $Results.Count | Should -Be 2
+            @($Results | Where-Object { $_.Result -ne "Pass" }).Count | Should -Be 0
+        }
         It "fails a file validly signed by the allowed certificate, with a timestamp, whose bytes differ from the pinned hash" {
             [System.IO.File]::AppendAllText((Join-Path -Path $script:Folder -ChildPath "OZOLogger.psm1"), "# other bytes")
             $Results = @(Test-OZOModuleFile -Path $script:Folder -AllowedThumbprint "19427FB7C35C0984D42122170FA173B9242D529D" -RequiredFileHash $script:Hashes)
@@ -391,7 +474,7 @@ Describe "Install-OZOLoggerModule (M1, L1, MF5, SF9)" {
         $global:OZOFake.Saves.Count | Should -Be 1
         $global:OZOFake.Saves[0].Repository | Should -Be "PSGallery"
         $global:OZOFake.Saves[0].RequiredVersion | Should -Be "1.2.1"
-        $global:OZOFake.Saves[0].Force | Should -BeTrue -Because "-Force stops the NuGet bootstrap and untrusted-repository prompts (SF9)"
+        $global:OZOFake.Saves[0].Force | Should -BeTrue -Because "-Force accepts the untrusted-repository notice without a prompt (SF9)"
         Test-Path -LiteralPath (Join-Path -Path $script:Target -ChildPath "OZOLogger.psd1") | Should -BeTrue
         $global:OZOFake.ModuleCommands -join ";" | Should -Match "Get-Module ListAvailable=True"
         $global:OZOFake.ModuleCommands -join ";" | Should -Not -Match "Update-Module|Install-Module"
@@ -458,6 +541,20 @@ Describe "Install-OZOLoggerModule (M1, L1, MF5, SF9)" {
         $global:OZOFake.GalleryOffline = $true
         Install-OZOLoggerModule -Configuration $script:Configuration | Should -Be "Unavailable"
         @(Get-ChildItem -LiteralPath $global:OZOFake.ModuleFolder -Force -ErrorAction SilentlyContinue).Count | Should -Be 0
+    }
+    It "installs the NuGet provider before saving when it's missing (SF9)" {
+        $global:OZOFake.NuGetVersion = $null
+        Install-OZOLoggerModule -Configuration $script:Configuration | Should -Be "Installed"
+        $global:OZOFake.ProviderInstalls.Count | Should -Be 1
+        $global:OZOFake.Saves.Count | Should -Be 1
+    }
+    It "reports NuGetUnavailable, saves nothing and leaves no hidden folders when the NuGet provider can't be installed (SF9)" {
+        $global:OZOFake.NuGetVersion = $null
+        $global:OZOFake.NuGetInstallFails = $true
+        Install-OZOLoggerModule -Configuration $script:Configuration | Should -Be "NuGetUnavailable"
+        $global:OZOFake.Saves.Count | Should -Be 0
+        @(Get-ChildItem -LiteralPath $global:OZOFake.ModuleFolder -Force -ErrorAction SilentlyContinue).Count | Should -Be 0
+        (Get-OZOEventText) -join "`n" | Should -Match "Unable to install the NuGet package provider"
     }
     It "reports Failed when the checked copy can't be put in place" {
         $global:OZOFake.FailOn["Move"] = "*.verify-*"

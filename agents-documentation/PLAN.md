@@ -24,9 +24,10 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` pending · `[-]` dropped
 - [~] **M4: Automated test suite**: plan section (d). Fixes and suite done
   2026-12-12 by Pshelly (161 unit tests pass on 5.1, run by the consultant;
   PSScriptAnalyzer 0 findings). N1 hash pin added (180 tests). Integration run on
-  the lab client 2026-12-12: 11 of 12 and 11 of 13 passed, two script bugs
-  (STATUS step 1). Pending: those fixes and Contesta's audit
-- [ ] **M5: Release**: Lawra, `SECURITY.md`, Contesta, `merge-release`,
+  the lab client 2026-12-12 found two script bugs; the D13-D15 fixes followed
+  (222 unit tests pass), and integration run 2 passed 13 of 13. Pending: a lab
+  rerun of the F1/F2-fixed integration tests and Contesta's audit
+- [~] **M5: Release**: Lawra, `SECURITY.md` (done 2026-12-12), Contesta, `merge-release`,
   the human publishes, the consultant verifies. Plan section (e)
 
 ## Plan variants

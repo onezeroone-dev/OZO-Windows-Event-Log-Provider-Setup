@@ -12,9 +12,9 @@ The script:
 1. Writes a message DLL and an instrumentation manifest (`ozo-messages.dll` and `ozo-messages.man`), both embedded in the script, to `One Zero One\OZO-Windows-Event-Log-Provider` in Program Files.
 1. Registers them with `wevtutil`, the Windows Event Log command-line tool.
 1. Enables the One Zero One log with a maximum size of at least 20 MB. When the log is full, the newest events overwrite the oldest.
-1. Makes sure that version 1.2.1 of the OZOLogger module is installed for all users. If it isn't, the script downloads it from the PowerShell Gallery and checks its signatures and file hashes before installing it.
+1. Makes sure that version 1.2.1 of the OZOLogger module is installed for all users. If it isn't, the script downloads it from the PowerShell Gallery and checks its signatures and file hashes before installing it. The download needs the NuGet package provider, which the script installs for all users if it's missing.
 
-You can run the script again at any time. If the installed files differ from the ones in the script, it updates them. If they're current, it changes nothing, except to enable the log if it was disabled and to grow it to 20 MB if it's smaller. It never makes the log smaller than an administrator set it, and never changes its retention setting.
+You can run the script again at any time. If the installed files differ from the ones in the script, it updates them. If they're current, it changes nothing, except to enable the log if it was disabled, to grow it to 20 MB if it's smaller, and to delete old copies of the files that an earlier update couldn't delete because Windows was still using them. It never makes the log smaller than an administrator set it, and never changes its retention setting.
 
 With `-Remove`, the script unregisters the provider and deletes its files instead. See [What -Remove deletes](#what--remove-deletes).
 
@@ -22,6 +22,7 @@ With `-Remove`, the script unregisters the provider and deletes its files instea
 - Windows on an x86 or x64 processor. ARM64 isn't supported.
 - **Windows PowerShell 5.1**, in an elevated (_Run as Administrator_) session. PowerShell 7 refuses to run the script, because it requires the Desktop edition (`#Requires -PSEdition Desktop`).
 - Access to the [PowerShell Gallery](https://learn.microsoft.com/powershell/gallery/overview), to download OZOLogger the first time. Without it, the provider is still installed; see [Exit codes](#exit-codes).
+- The NuGet package provider, which PowerShellGet needs to download from the Gallery. If it's missing, the script installs it for all users, without asking. PowerShell downloads it from Microsoft over HTTPS, as it does the first time `Install-Module` is used on a computer; unlike OZOLogger, its signature and hash aren't checked. If installing it fails, the event log provider is still installed, but OZOLogger isn't, and the script exits with 1; the warning in the log gives the command that installs NuGet.
 
 ## Installation
 This script is published to the PowerShell Gallery. In an Administrator Windows PowerShell session, run:
@@ -36,6 +37,7 @@ Install-Script -Name ozo-windows-event-log-provider-setup
 - **Failures now exit with 1.** Version 1.0.1 always exited with 0. If you call the script from another script or a deployment tool, check its exit code.
 - **PowerShell 7 is refused.** Run the script in Windows PowerShell 5.1.
 - **`-Remove` now deletes the files too,** and does nothing on a computer without the provider. Version 1.0.1 installed the provider instead.
+- **The NuGet package provider may be installed for all users,** if it's missing, so that OZOLogger can be downloaded.
 
 The [change log](CHANGELOG.md) lists every change.
 
@@ -51,7 +53,7 @@ ozo-windows-event-log-provider-setup
 ## Parameters
 |Parameter|Description|
 |---------|-----------|
-|`Remove`|Unregisters the One Zero One provider and deletes its DLL, its manifest and its folder in Program Files. The log's events and the OZOLogger module are left in place. On a computer without the provider, the script reports that there is nothing to remove and exits with 0.|
+|`Remove`|Unregisters the One Zero One provider and deletes its DLL, its manifest and its folder in Program Files. The log's events and the OZOLogger module are left in place. On a computer without the provider, the script reports that there is nothing to remove and exits with 0. If the provider's folder is still there because an earlier run with `-Remove` couldn't delete it, the script deletes the folder instead and exits with 0. If the provider's folder, or the `One Zero One` folder above it, is a link or junction, or the script can't tell, it deletes neither and logs a warning; it still exits with 0. See [What -Remove deletes](#what--remove-deletes).|
 |`WhatIf`|Shows what would happen if the script runs. The script doesn't change the computer, but it still reads the provider's state, runs its checks and logs its messages.|
 |`Confirm`|Prompts you for confirmation before the script installs, updates or removes the provider, changes the log's settings or installs OZOLogger.|
 
@@ -84,7 +86,9 @@ Shows what the script would install, update or change, without changing anything
 - their folder, `One Zero One\OZO-Windows-Event-Log-Provider`, in Program Files
 - the `One Zero One` folder above it, if nothing else is in it
 
-**It leaves the log's history:** the events already written stay in the log's `.evtx` file in `%SystemRoot%\System32\winevt\Logs` until you delete that file. It also leaves OZOLogger installed. If Windows is still using a file, so that it can't be deleted, the script logs a warning and still exits with 0, because the provider itself is gone; delete the folder later.
+**It leaves the log's history:** the events already written stay in the log's `.evtx` file in `%SystemRoot%\System32\winevt\Logs` until you delete that file. It also leaves OZOLogger installed. Windows can go on using the DLL for a few seconds after the provider is unregistered, so if a file can't be deleted, the script waits 2 seconds and tries once more. If it still can't, the script logs a warning and still exits with 0, because the provider itself is gone; run the script with `-Remove` again later to delete the folder.
+
+**It doesn't delete through a link or junction.** If either folder is a link or junction, or the script can't tell, it deletes neither folder, logs a warning and still exits with 0, because deleting through the link could delete files somewhere else. Check where the link points; if you delete it by hand, delete only the link, not the folder it points to.
 
 ## OZOLogger
 The script installs exactly version 1.2.1 of OZOLogger, for all users, in `Program Files\WindowsPowerShell\Modules`. It downloads it only from the PowerShell Gallery, and installs it only after checking that every code file is signed with the maintainer's code-signing certificate, whose thumbprint is pinned in the script, that each code file's SHA256 hash matches the one pinned in the script, and that the module declares version 1.2.1. It never uses `Install-Module` or `Update-Module`. If a newer OZOLogger is already installed for all users, the script leaves it alone without checking it. A new OZOLogger release needs a new release of this script to raise the pinned version and its file hashes.
@@ -104,8 +108,8 @@ The script uses the One Zero One exit codes.
 
 |Code|Meaning|
 |----|-------|
-|0|Success. This includes a run that changed nothing, `-Remove` with nothing to remove, a run with `-WhatIf` whose checks passed, and a run where the provider is installed but the PowerShell Gallery couldn't be reached to download OZOLogger. In that last case the script logs a warning; run it again later.|
-|1|Failure: for example, `wevtutil` reported an error, the processor isn't x86 or x64, the processor couldn't be read, OZOLogger failed its signature, hash or version check or couldn't be installed, or an unexpected error stopped the script.|
+|0|Success. This includes a run that changed nothing, `-Remove` with nothing to remove, a run with `-WhatIf` whose checks passed, and a run where the provider is installed but the PowerShell Gallery couldn't be reached to download OZOLogger. In that last case the script logs a warning; run it again later. If the NuGet package provider is missing too, installing it also fails, and the script exits with 1 instead.|
+|1|Failure: for example, `wevtutil` reported an error, the processor isn't x86 or x64, the processor couldn't be read, OZOLogger failed its signature, hash or version check or couldn't be installed, the NuGet package provider that the OZOLogger download needs couldn't be installed, or an unexpected error stopped the script. When only the OZOLogger step failed, the event log provider is installed and its log set up.|
 |3010|Not used. The One Zero One code for "restart needed"; this script never needs a restart.|
 
 The script doesn't write objects to the pipeline.
@@ -115,6 +119,8 @@ Messages are written to the Windows Event Log:
 
 - in _Applications and Services Logs > One Zero One > Operational_, once the provider is registered;
 - otherwise, in _Applications and Services Logs > Microsoft > Windows > PowerShell > Operational_, as event 4100.
+
+During an install, update or `-Remove`, Windows PowerShell 5.1 also logs warnings of its own as event 4100 in the PowerShell log, apparently one for each error that the script expects and handles, such as "No provider found with name One Zero One." before the provider is registered. These are expected and don't mean that the script failed; its own messages are the ones described above, and its exit code says whether it succeeded.
 
 Use `-Verbose` to see them in the console as well.
 
