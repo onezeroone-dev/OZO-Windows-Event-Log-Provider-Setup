@@ -150,4 +150,4 @@ Microsoft, PowerShell, Visual Studio and Windows are trademarks of the Microsoft
 ## Acknowledgements
 Special thanks to my employer, [Sonic Healthcare USA](https://sonichealthcareusa.com), who has supported the growth of my PowerShell skillset and enabled me to contribute portions of my work product to the PowerShell community.
 
-The maintainer wrote versions 1.0.0 to 1.0.1 of this script. Version 1.1.0 was developed with Claude (Anthropic) through Claude Code. The maintainer directed and reviewed that work and remains responsible for the whole script.
+The maintainer wrote versions 1.0.0 to 1.0.1 of this script. Version 1.1.0 and later were developed with Claude (Anthropic) through Claude Code. The maintainer directed and reviewed that work and remains responsible for the whole script.
