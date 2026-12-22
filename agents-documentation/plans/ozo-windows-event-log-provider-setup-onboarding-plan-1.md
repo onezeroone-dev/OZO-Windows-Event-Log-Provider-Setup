@@ -1,6 +1,8 @@
 # OZO Windows Event Log Provider Setup: onboarding plan (variant 1)
 
-Status: **Selected.** Written by Pshelly on 2026-12-04; approved by the human
+Status: **Done** 2026-12-12. M1 to M5 finished; v1.1.0 released.
+
+Written by Pshelly on 2026-12-04; approved by the human
 on 2026-12-12 with the amendments marked "(2026-12-12)" below.
 
 ## Scope

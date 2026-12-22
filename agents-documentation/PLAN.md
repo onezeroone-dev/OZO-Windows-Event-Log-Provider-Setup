@@ -34,4 +34,4 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` pending · `[-]` dropped
 
 | Plan file | Status | Notes |
 |---|---|---|
-| `plans/ozo-windows-event-log-provider-setup-onboarding-plan-1.md` | **Selected** | Written by Pshelly 2026-12-04; approved by the human 2026-12-12 with amendments (D5) |
+| `plans/ozo-windows-event-log-provider-setup-onboarding-plan-1.md` | Done 2026-12-12 | Written by Pshelly 2026-12-04; approved by the human 2026-12-12 with amendments (D5) |
